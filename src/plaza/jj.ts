@@ -26,7 +26,7 @@ const D = data as unknown as {
   a: [string, number[][]][];
   own: number[][][];
   signs: Sign[];
-  gate: { x: number; y: number; ang: number; w: number; t: string };
+  gate?: { x: number; y: number; ang: number; w: number; t: string };
   carport: { x: number; y: number; ang: number; l: number; w: number }[];
 };
 /** 블렌더 모델 건물 외곽(지원청·영재교육원·전일초·학생교육문화관·상가) — 부딪힘용 */
@@ -171,8 +171,8 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
       g.add(fr);
     }
   }
-  // 지원청 진입로 문주(기둥 둘 + 이름판)
-  {
+  // (대문 없음)
+  if (D.gate) {
     const gt = D.gate, ca = Math.cos(gt.ang), sa = Math.sin(gt.ang);
     const post = new THREE.MeshStandardMaterial({ color: '#4a4f57', roughness: 0.5, metalness: 0.4 });
     for (const sd of [-1, 1]) {

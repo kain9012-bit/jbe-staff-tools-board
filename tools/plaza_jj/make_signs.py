@@ -51,7 +51,7 @@ on_edge('472822130', (-58, -57), [
 on_edge('472831266', (110, -95), [{'s': (0.15, 0.85, 6.5, 11.0), 't': '공 연 장', 'bg': '', 'fg': '#efe6d6', 'font': 900}], out=0.12)
 D['signs'] = signs
 # 지원청 진입로 문주(태진로에서 들어가는 길) + 파란 지붕 주차 차양
-D['gate'] = {'x': -57.0, 'y': -4.0, 'ang': math.atan2(2, 17), 'w': 9.0, 't': '전주교육지원청'}
+D.pop('gate', None)  # 대문 없음(로드뷰의 것은 인도 옆 현수막 게시대)
 D['carport'] = [{'x': -47.0, 'y': 3.5, 'ang': math.atan2(30.8, -4.3), 'l': 13.0, 'w': 6.0}]
 D['own'] = [OWN[k] for k in OWN]
 json.dump(D, open('/tmp/jj/jj.json', 'w'), ensure_ascii=False, separators=(',', ':'))

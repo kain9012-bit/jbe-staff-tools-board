@@ -12,7 +12,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import data from './surround.json';
 import { toon } from './chibi';
-import { plantTrees, worldGrain, waveNormal, grassTex, textTex } from './look';
+import { plantTrees, worldGrain, waveNormal, grassTex, textTex, addSigns, litWindowsTex, type SignSpec } from './look';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import nbUrl from './nbhd.glb?url';
+import nbData from './nbhd.json';
+/** 로드뷰로 건물별로 다시 만든 건물(블렌더 nbhd.glb — 만드는 스크립트 tools/plaza_nbhd/build_nbhd.py) */
+const NB = nbData as unknown as { ids: number[]; signs: SignSpec[] };
+const NB_IDS = new Set(NB.ids);
 
 /** [유형, 높이, 벽색, 지붕색, 지붕 모양(flat|hip|gable|pyr), 외곽선, 둘러싼 사각형] */
 type Rec = [string, number, string, string, string, number[], number[]];
@@ -279,18 +285,7 @@ function facadeTex(kind: Kind, mode: 'map' | 'emi' | 'pbr') {
 }
 const kindOf = (t: string): Kind => (t === 'apt' ? 'apt' : t === 'shop' ? 'shop' : t === 'house' || t === 'villa' ? 'house' : 'other');
 /** 로드뷰(카카오 2026.02)로 확인한 이름난 건물 — 중심 좌표(본관 원점, m)로 찾음 */
-const LANDMARKS: { at: [number, number]; style: 'glassFrame'; signs: { t: string; bg: string; fg: string; z: [number, number]; w: number; face: [number, number]; font?: number }[] }[] = [
-  {
-    // 홍산로·쑥고개로 사거리 「신협」 건물: 회색 틀 + 파란 유리, 옥상 띠 「신협」, 4층 「키수술·성장치료」, 1층 HOLLYS
-    at: [91, -96],
-    style: 'glassFrame',
-    signs: [
-      { t: '신협', bg: '', fg: '#ffffff', z: [-2.4, -0.4], w: 7, face: [159, -76], font: 900 },
-      { t: '키수술·성장치료', bg: '#d9dcdf', fg: '#1f4f9c', z: [12.2, 13.3], w: 12, face: [159, -76], font: 900 },
-      { t: 'HOLLYS', bg: '#f4f4f2', fg: '#2a2f38', z: [3.0, 3.8], w: 8, face: [159, -76], font: 900 },
-    ],
-  },
-];
+const LANDMARKS: { at: [number, number]; style: 'glassFrame'; signs: { t: string; bg: string; fg: string; z: [number, number]; w: number; face: [number, number]; font?: number }[] }[] = [];
 
 export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: boolean; avoid: (x: number, y: number) => boolean }) {
   const group = new THREE.Group();
@@ -382,7 +377,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     let bseed = 97;
     const brnd = () => ((bseed = (bseed * 16807) % 2147483647) / 2147483647);
     const landmarkRecs: { p: [number, number][]; h: number; lm: (typeof LANDMARKS)[number] }[] = [];
-    for (const rec of D.b) {
+    for (const [bi, rec] of D.b.entries()) {
       const [type, hgt, wall, roof, , f] = rec;
       let p = pts(f);
       if (p.length < 3) continue;
@@ -390,6 +385,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       polys.push(p);
       const h = Math.max(3, hgt);
       heights.push(h);
+      if (NB_IDS.has(bi)) continue; // 블렌더 모델이 맡음
       const cx = p.reduce((s2, q) => s2 + q[0], 0) / p.length, cy = p.reduce((s2, q) => s2 + q[1], 0) / p.length;
       const lm = LANDMARKS.find((l) => Math.hypot(l.at[0] - cx, l.at[1] - cy) < 4);
       if (lm) {
@@ -565,6 +561,29 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
         group.add(pl);
       }
     }
+  }
+
+  /* 로드뷰로 다시 만든 건물 + 간판 */
+  {
+    addSigns(group, NB.signs, signMats);
+    const lit = litWindowsTex(13, 0.5);
+    new GLTFLoader().load(nbUrl, (gl) => {
+      gl.scene.traverse((o) => {
+        const m0 = o as THREE.Mesh;
+        if (!m0.isMesh) return;
+        m0.castShadow = m0.receiveShadow = opt.shadows;
+        const m = m0.material as THREE.MeshStandardMaterial;
+        m.side = THREE.DoubleSide;
+        if (m.name === 'NGlass' || m.name === 'NBlueGlass') {
+          m.envMapIntensity = 1.35;
+          m.emissiveMap = lit;
+          m.emissive = new THREE.Color('#ffffff');
+          m.emissiveIntensity = 0;
+          nightGlass.push(m);
+        } else m.envMapIntensity = 0.7;
+      });
+      group.add(gl.scene);
+    });
   }
 
   /* 빠른 찾기: 20m 칸 */

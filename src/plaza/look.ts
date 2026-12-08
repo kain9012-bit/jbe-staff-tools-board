@@ -882,3 +882,43 @@ function textTex(t: string, bg: string, fg: string, weight = 800, stroke?: strin
   return tex;
 }
 
+/** 간판 판 붙이기: 바깥 법선 n(동·북) 쪽을 보게, bg 없으면 투명 바탕 글자 */
+export type SignSpec = { p0: number[]; p1: number[]; z0: number; z1: number; n: number[]; t: string; bg: string; fg: string; stroke?: string; hl?: string; vert?: boolean; font?: number };
+export function addSigns(parent: THREE.Object3D, signs: SignSpec[], mats: THREE.MeshStandardMaterial[]) {
+  for (const sg of signs) {
+    const w = Math.hypot(sg.p1[0] - sg.p0[0], sg.p1[1] - sg.p0[1]), h = sg.z1 - sg.z0;
+    const tex = textTex(sg.t, sg.bg, sg.fg, sg.font ?? 800, sg.stroke, sg.vert, w / h, sg.hl);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: !sg.bg, alphaTest: sg.bg ? 0 : 0.3, roughness: 0.5, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0, side: THREE.DoubleSide }));
+    mats.push(m.material as THREE.MeshStandardMaterial);
+    m.position.set((sg.p0[0] + sg.p1[0]) / 2, (sg.z0 + sg.z1) / 2, -(sg.p0[1] + sg.p1[1]) / 2);
+    m.rotation.y = Math.atan2(sg.n[0], -sg.n[1]);
+    parent.add(m);
+    if (sg.bg) {
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, h + 0.1, 0.12), new THREE.MeshStandardMaterial({ color: '#30343a', roughness: 0.6 }));
+      fr.position.copy(m.position).add(new THREE.Vector3(-sg.n[0] * 0.07, 0, sg.n[1] * 0.07));
+      fr.rotation.y = m.rotation.y;
+      parent.add(fr);
+    }
+  }
+}
+/** 밤 창불 텍스처(창 칸 UV용, 8×8칸 중 일부 켜짐) */
+export function litWindowsTex(seed = 9, k = 0.55) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const cx = c.getContext('2d')!;
+  cx.fillStyle = '#000';
+  cx.fillRect(0, 0, 256, 256);
+  let s2 = seed;
+  const r2 = () => ((s2 = (s2 * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 8; i++)
+    for (let j = 0; j < 8; j++)
+      if (r2() < k) {
+        cx.fillStyle = r2() < 0.7 ? '#ffd9a0' : '#fff2d8';
+        cx.fillRect(i * 32 + 2, j * 32 + 2, 28, 28);
+      }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1 / 8, 1 / 8);
+  return t;
+}
