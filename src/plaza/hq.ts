@@ -4,8 +4,12 @@
  */
 import logoSigUrl from './logoSig.png';
 import slogan2Url from './slogan2.png';
+import hqGlbUrl from './hq.glb?url';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-export function makeHQ(T, scene, NIGHT_MATS) {
+export function makeHQ(T, scene, NIGHT_MATS, opt = {}) {
+  /** 블렌더 모델(hq.glb)이 본관·전면동·게이트타워 몸체를 맡음 — 아래 코드 몸체는 건너뜀 */
+  const BL = opt.blender !== false;
   const map = null;
   const BR = { logoSig: { src: logoSigUrl, w: 1528, h: 229 }, slogan2: { src: slogan2Url, w: 687, h: 319 } };
   let clockTex, clockCtx, lastClock = '';
@@ -180,12 +184,13 @@ export function makeHQ(T, scene, NIGHT_MATS) {
       const MH = 35;
       for (let i = 0; i < MAIN.length; i++) {
         const a = MAIN[i], b = MAIN[(i + 1) % MAIN.length];
+        if (BL) continue;
         add(wall(a, b, 0, 11, mLobby, 0, 3.2, 5.5));
         add(wall(a, b, 11, MH, mOffice, 0, 3.2, 4));
         add(wall(a, b, MH, MH + 1.6, mConc2, .25));       // 옥상 난간
         add(wall(a, b, 10.6, 11.3, mConc2, .35));          // 로비 위 띠
       }
-      add(slab(MAIN, MH - .2, MH, mRoof));
+      if (!BL) add(slab(MAIN, MH - .2, MH, mRoof));
       // 정문 — 본관 곡면 앞, 전면동 왼쪽. 흰 평지붕 차양 + 회색 문틀 + 유리 자동문 (드론 사진 기준)
       {
         const a = [-34.1, -33.0], b = [34.8, 10.7];
@@ -243,23 +248,23 @@ export function makeHQ(T, scene, NIGHT_MATS) {
         add(box(wS * 0.98, 0.25, 0.4, mConc, mx - nx * 0.3, MH + 0.45, -(my - ny * 0.3), Math.atan2(dy, dx)));
       }
       // 옥탑·기계실은 간판을 가리지 않게 건물 뒤쪽(북쪽)으로
-      add(box(30, 4.5, 9, mConc2, -2, MH + 2.25, 1, .57)); add(box(30.3, 1.2, 9.3, mGlassD, -2, MH + 2.6, 1, .57));   // 곡면과 나란히(약 33°)
-      add(box(8, 7, 6, mConc, 16, MH + 3.5, -15, .62));
+      if (!BL) { add(box(30, 4.5, 9, mConc2, -2, MH + 2.25, 1, .57)); add(box(30.3, 1.2, 9.3, mGlassD, -2, MH + 2.6, 1, .57));   // 곡면과 나란히(약 33°)
+      add(box(8, 7, 6, mConc, 16, MH + 3.5, -15, .62)); }
 
       // 전면 저층동: 필로티(4.4m) 위 금속 박스, 왼쪽 전광판, 오른쪽 유리
       { const SE = [[7.2, -10.1], [9.5, -19.5], [19.5, -19.5], [52.0, -1.2], [44.0, 9.5], [34.8, 10.7]]; const y0 = 4.4, y1 = 11.6;
-        add(slab(SE, y0, y1, std('#8e949b', { roughness: .55, metalness: .25 })));
+        if (!BL) add(slab(SE, y0, y1, std('#8e949b', { roughness: .55, metalness: .25 })));
         const a = SE[2], b = SE[3], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), nx = dy / L, ny = -dx / L, ang = Math.atan2(dy, dx);
         const fr = (t, o, y, w, h, mat) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), mat); m.position.set(a[0] + dx * t + nx * o, y, -(a[1] + dy * t + ny * o)); m.rotation.y = ang; return m; };
         // 사진처럼 정면은 흰 틀의 큰 유리 격자
         const g2 = new T.PlaneGeometry(L * .9, y1 - y0 - 0.6); setRepeat(g2, L * .9 / 3.2, 2);
-        const gw = new T.Mesh(g2, mLobby); gw.position.copy(fr(.5, .07, (y0 + y1) / 2, 1, 1, mLobby).position); gw.rotation.y = ang; add(gw);
+        const gw = new T.Mesh(g2, mLobby); gw.position.copy(fr(.5, .07, (y0 + y1) / 2, 1, 1, mLobby).position); gw.rotation.y = ang; if (!BL) add(gw);
         // 입구 위 파란 띠 간판 (사진: 전면동 왼쪽 아래 차양)
         { const c = document.createElement('canvas'); c.width = 1400; c.height = 150; const g = c.getContext('2d');
           g.fillStyle = '#1f5fc0'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
           g.font = "800 92px 'Plaza SUIT', SUIT, 'Noto Sans CJK KR', sans-serif"; g.fillText('전북특별자치도교육청', c.width / 2, 80);
           const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
-          add(fr(.13, .25, y0 + 0.55, 9, 0.95, withNight(T, new T.MeshStandardMaterial({ map: t, roughness: .5, side: T.DoubleSide }), t, 0.9))); }
+          add(fr(.13, BL ? .78 : .25, y0 + 0.55, 9, 0.95, withNight(T, new T.MeshStandardMaterial({ map: t, roughness: .5, side: T.DoubleSide }), t, 0.9))); }
         // 앞마당 표지석 (사진: 화강석 덩어리에 기관명)
         { const sx = a[0] + dx * .22 + nx * 24, sy = a[1] + dy * .22 + ny * 24, rot = ang;
           add(box(10, 0.5, 2.0, std('#6f7175', { roughness: .8 }), sx, 0.25, -sy, rot));
@@ -271,14 +276,15 @@ export function makeHQ(T, scene, NIGHT_MATS) {
           const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
           const face = new T.Mesh(new T.PlaneGeometry(8.4, 1.8), new T.MeshStandardMaterial({ map: t, roughness: .85 }));
           face.position.set(sx + nx * 0.52, 0.5 + 1.25, -(sy + ny * 0.52)); face.rotation.y = rot; add(face); }
-        for (let p = 0; p < 6; p++) { const c = new T.Mesh(new T.CylinderGeometry(.55, .55, y0, 16), mConc2); const t = .12 + p * .16; c.position.set(a[0] + dx * t - nx * 2.5, y0 / 2, -(a[1] + dy * t - ny * 2.5)); add(c); }
+        if (!BL) for (let p = 0; p < 6; p++) { const c = new T.Mesh(new T.CylinderGeometry(.55, .55, y0, 16), mConc2); const t = .12 + p * .16; c.position.set(a[0] + dx * t - nx * 2.5, y0 / 2, -(a[1] + dy * t - ny * 2.5)); add(c); }
         const lg = new T.PlaneGeometry(L * .8, y0 - .3); setRepeat(lg, L * .8 / 3.2, 1);
-        const lob = new T.Mesh(lg, mLobby); lob.position.set(a[0] + dx * .5 - nx * 7, (y0 - .3) / 2, -(a[1] + dy * .5 - ny * 7)); lob.rotation.y = ang; add(lob);
+        const lob = new T.Mesh(lg, mLobby); lob.position.set(a[0] + dx * .5 - nx * 7, (y0 - .3) / 2, -(a[1] + dy * .5 - ny * 7)); lob.rotation.y = ang; if (!BL) add(lob);
       }
 
       // 게이트타워: 콘크리트 격자 + 유리 코어 + 경사 날개 지붕 + 전광판 + 시계
       { const faceAng = Math.atan2(-1.2 - (-19.5), 52.0 - 19.5); const g = new T.Group(); g.position.set(47.5, 0, -9.5); g.rotation.y = faceAng; scene.add(g);
         const GW = 19, GD = 15, GH = 42;
+        if (!BL) {
         g.add(box(GW - 2.4, GH - 1, GD - 2.4, std('#33465c', { roughness: .25, metalness: .5 }), 0, (GH - 1) / 2, 0));
         for (let f = 1; f <= 10; f++) g.add(box(GW + .6, .9, GD + .4, mConc2, 0, f * 4, 0));
         [-GW / 2, -GW / 6, GW / 6, GW / 2].forEach(x => [-GD / 2, GD / 2].forEach(z => g.add(box(1.3, GH, 1.3, mConc2, x, GH / 2, z))));
@@ -290,16 +296,17 @@ export function makeHQ(T, scene, NIGHT_MATS) {
         wing.add(box(36, .7, 20, std('#d9dcdf', { roughness: .6 }), 0, 0, 0));
         for (let i = 0; i < 12; i++) wing.add(box(36, .35, .5, mMetal, 0, -.5, -9.4 + i * 1.7));
         g.add(wing);
+        }
         const led = new T.Mesh(new T.PlaneGeometry(14, 9), new T.MeshBasicMaterial({ map: BR.slogan2 ? sloganLed(1400, 900) : ledTex(1400, 900, 190, 74, '전북특별자치도교육청') })); led.position.set(1.5, GH - 8, GD / 2 + .9); g.add(led); LEDM = led;
         g.add(box(15.2, 10.2, .8, mDark, 1.5, GH - 8, GD / 2 + .4));
         clockTex = canvasTex(512, 170, () => {}, false); clockCtx = clockTex.userData.g;
         const ck = new T.Mesh(new T.PlaneGeometry(5.4, 1.8), new T.MeshBasicMaterial({ map: clockTex })); ck.position.set(1.5, GH - 1.6, GD / 2 + .9); g.add(ck);
         g.add(box(6, 2.4, .6, mDark, 1.5, GH - 1.6, GD / 2 + .5));
-        add(box(5, MH + 2, 6, mGlassD, 41.5, (MH + 2) / 2, -13.5, faceAng));   // 본관-타워 사이 유리 계단실
+        if (!BL) add(box(5, MH + 2, 6, mGlassD, 41.5, (MH + 2) / 2, -13.5, faceAng));   // 본관-타워 사이 유리 계단실
       }
 
       // 별관: 본관 남쪽, 태양광 지붕 (VWorld 항공사진에서 어림한 외곽, 5층 19m)
-      { const ANNEX = [[-46, -63], [-17, -50], [0, -87], [-31, -101]];
+      if (!BL) { const ANNEX = [[-46, -63], [-17, -50], [0, -87], [-31, -101]];
         const mAnnex = std('#ffffff', { map: annexTex, roughness: .9 });
         for (let i = 0; i < 4; i++) add(wall(ANNEX[i], ANNEX[(i + 1) % 4], 0, 19, mAnnex, 0, 4, 4.2));
         add(slab(ANNEX, 18.8, 19, std('#cbb08c')));
@@ -315,6 +322,46 @@ export function makeHQ(T, scene, NIGHT_MATS) {
       }
     }
   build();
+  // 블렌더 모델 불러오기 — 유리에 밤 창불, 그림자
+  if (BL) {
+    const NT = {
+      Glass: [nightTex(T, 40, 100, [3, 4, 34, 70], 0.72, 31, 16), 1.1],
+      GlassLobby: [nightTex(T, 40, 70, [2, 4, 36, 60], 0.9, 37, 16), 1.0],
+      GlassTower: [nightTex(T, 40, 100, [3, 4, 34, 70], 0.7, 41, 16), 1.0],
+    };
+    new GLTFLoader().load(hqGlbUrl, (gl) => {
+      gl.scene.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+        const m = o.material;
+        const k = m.name;
+        if (NT[k]) {
+          m.envMapIntensity = 1.35;
+          withNight(T, m, NT[k][0], NT[k][1]);
+        } else if (k === 'Alu' || k === 'Steel') m.envMapIntensity = 1.0;
+        else m.envMapIntensity = 0.7;
+        if (k === 'Band' || k === 'Concrete' || k === 'Panel' || k === 'Tile') m.side = T.DoubleSide;
+        if (k === 'Tile') {
+          // 별관 베이지 타일: 줄눈(가로 0.3m, 세로 0.6m 엇갈림) — UV 단위 m
+          const t = canvasTex(256, 256, (g, w, h) => {
+            g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+            let sd = 5; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+            const rh = h / 8, cw = w / 4;
+            for (let j = 0; j < 8; j++) for (let i = -1; i < 5; i++) {
+              const v = 236 + Math.floor(rnd() * 19); g.fillStyle = `rgb(${v},${v - 4},${v - 10})`;
+              g.fillRect(i * cw + (j % 2 ? cw / 2 : 0) + 1.5, j * rh + 1.5, cw - 3, rh - 3);
+            }
+          });
+          t.repeat.set(1 / 2.4, 1 / 2.4);
+          m.map = t; m.needsUpdate = true;
+        }
+      });
+      gl.scene.name = 'hq-blender';
+      scene.add(gl.scene);
+      opt.onLoad?.(gl.scene);
+    });
+  }
   return { LIT, ENT, MAIN: MAINP, get LED() { return LEDM; }, drawClock(hh) {
       const s = `${String(Math.floor(hh) % 24).padStart(2, '0')}:${String(Math.floor((hh % 1) * 60)).padStart(2, '0')}`;
       if (s === lastClock) return; lastClock = s;

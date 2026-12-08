@@ -50,7 +50,7 @@ function m(geo, mat, x = 0, y = 0, z = 0) {
   return o;
 }
 
-/** 손에 든 물건 — 천막(업무)마다 다름 */
+/** 손에 든 물건 — 부스(업무)마다 다름 */
 function prop(kind: string) {
   const g = new THREE.Group();
   const add = (o) => (g.add(o), o);

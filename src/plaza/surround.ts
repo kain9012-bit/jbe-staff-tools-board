@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import data from './surround.json';
 import { toon } from './chibi';
+import { plantTrees, worldGrain, waveNormal, grassTex } from './look';
 
 /** [유형, 높이, 벽색, 지붕색, 지붕 모양(flat|hip|gable|pyr), 외곽선, 둘러싼 사각형] */
 type Rec = [string, number, string, string, string, number[], number[]];
@@ -65,7 +66,7 @@ const area = (p: [number, number][]) => {
   return s / 2; // >0: 시계 반대(CCW)
 };
 /** 바닥에 까는 평면(색은 꼭짓점 색) */
-function flatGeo(poly: [number, number][], col: THREE.Color) {
+export function flatGeo(poly: [number, number][], col: THREE.Color) {
   const s = new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, y)));
   const g = new THREE.ShapeGeometry(s);
   g.rotateX(-Math.PI / 2); // (x, y) → (x, 0, -y)
@@ -76,7 +77,7 @@ function flatGeo(poly: [number, number][], col: THREE.Color) {
   return g;
 }
 /** 길 띠: 마디마다 둥근 이음 */
-function ribbonGeo(line: [number, number][], w: number, col: THREE.Color) {
+export function ribbonGeo(line: [number, number][], w: number, col: THREE.Color) {
   const P: number[] = [];
   const h = w / 2;
   for (let i = 0; i + 1 < line.length; i++) {
@@ -106,17 +107,22 @@ function ribbonGeo(line: [number, number][], w: number, col: THREE.Color) {
 }
 
 /** 창문 무늬(벽) — 4×4칸에 창이 무작위로 켜짐 */
-function windowTex(lit: boolean) {
+export function windowTex(lit: boolean, pbr = false) {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d')!;
   let seed = 17;
   const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  g.fillStyle = lit ? '#000000' : '#ffffff';
+  g.fillStyle = pbr ? '#00e600' : lit ? '#000000' : '#ffffff';
   g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 4; i++)
     for (let j = 0; j < 4; j++) {
       const on = r() < 0.4;
+      if (pbr) {
+        g.fillStyle = '#002a8c';
+        g.fillRect(i * 64 + 18, j * 64 + 18, 28, 24);
+        continue;
+      }
       if (lit) {
         if (!on) continue;
         g.fillStyle = r() < 0.7 ? '#ffd9a0' : '#fff2d8';
@@ -124,14 +130,44 @@ function windowTex(lit: boolean) {
       g.fillRect(i * 64 + 18, j * 64 + 18, 28, 24);
     }
   // 지붕 자리(왼쪽 아래 귀퉁이)는 민무늬
-  g.fillStyle = lit ? '#000000' : '#ffffff';
+  g.fillStyle = pbr ? '#00e600' : lit ? '#000000' : '#ffffff';
   g.fillRect(0, 248, 8, 8);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
+  if (!pbr) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
 }
+
+/** 땅 쓰임 바닥: 꼭짓점 색 + 세계 좌표 결 */
+function landMat() {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, envMapIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  // 잔디 결을 회색으로 써서 공원·숲 바닥에 질감
+  return worldGrain(m, { detail: grassTex().map, scale: 6, amount: 0.5, macro: 0.35, tint: true });
+}
+/** 물: 하늘이 비치는 잔물결 */
+function waterMat() {
+  const nm = waveNormal();
+  const m = new THREE.MeshStandardMaterial({ color: '#2c4f5a', roughness: 0.05, metalness: 0.1, envMapIntensity: 1.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uT = WATER_T;
+    sh.uniforms.uWave = { value: nm };
+    sh.vertexShader = 'varying vec3 vWPw;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWPw = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform float uT; uniform sampler2D uWave; varying vec3 vWPw;\n' + sh.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      {
+        vec3 a = texture2D(uWave, vWPw.xz / 14.0 + vec2(uT * 0.010, uT * 0.006)).xyz * 2.0 - 1.0;
+        vec3 b = texture2D(uWave, vWPw.xz / 9.0 - vec2(uT * 0.008, -uT * 0.011)).xyz * 2.0 - 1.0;
+        vec2 d = (a.xy + b.xy) * 0.18;
+        vec3 wn = normalize(vec3(d.x, 1.0, -d.y));
+        normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
+      }`,
+    );
+  };
+  return m;
+}
+export const WATER_T = { value: 0 };
 
 export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: boolean; avoid: (x: number, y: number) => boolean }) {
   const group = new THREE.Group();
@@ -154,7 +190,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     if (waters.length) {
       const w = new THREE.Mesh(
         mergeGeometries(waters),
-        new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 30, specular: new THREE.Color('#6f8a96'), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3 }),
+        waterMat(),
       );
       w.position.y = 0.01;
       w.receiveShadow = opt.shadows;
@@ -163,7 +199,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       waters.forEach((g) => g.dispose());
     }
     if (geos.length) {
-      const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+      const m = new THREE.Mesh(mergeGeometries(geos), landMat());
       m.receiveShadow = opt.shadows;
       m.renderOrder = -2;
       group.add(m);
@@ -193,7 +229,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     // 겹마다 높이를 조금씩 달리해 멀리서도 깜빡이지 않게
     const layer = (geos: THREE.BufferGeometry[], units: number, y: number) => {
       if (!geos.length) return;
-      const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: units }));
+      const m = new THREE.Mesh(mergeGeometries(geos), worldGrain(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: units }), { scale: 4, amount: 0.55, macro: 0.25 }));
       m.position.y = y;
       m.geometry.computeVertexNormals();
       m.receiveShadow = opt.shadows;
@@ -210,7 +246,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
   /* 건물 */
   const polys: [number, number][][] = [];
   const heights: number[] = [];
-  const nightMats: THREE.MeshLambertMaterial[] = [];
+  const nightMats: THREE.MeshStandardMaterial[] = [];
   {
     const P: number[] = [], C: number[] = [], U: number[] = [], N: number[] = [];
     const wallC = new THREE.Color(), roofC = new THREE.Color();
@@ -294,10 +330,13 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
     // 창 무늬 4×4칸 = 4베이 × 4층
-    const map = windowTex(false), emi = windowTex(true);
+    const map = windowTex(false), emi = windowTex(true), rm = windowTex(false, true);
     map.repeat.set(0.25, 0.25);
     emi.repeat.set(0.25, 0.25);
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map, emissiveMap: emi, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0, side: THREE.DoubleSide });
+    rm.repeat.set(0.25, 0.25);
+    // 벽은 거칠게, 창은 매끈하게(하늘이 비침)
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughnessMap: rm, metalnessMap: rm, roughness: 1, metalness: 1, envMapIntensity: 1.1, emissiveMap: emi, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0, side: THREE.DoubleSide });
+    worldGrain(mat, { scale: 9, amount: 0.25, macro: 0.2 });
     nightMats.push(mat);
     const m = new THREE.Mesh(g, mat);
     m.castShadow = opt.shadows;
@@ -380,29 +419,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       if ((D.gz ?? []).some(([gx, gy]) => Math.hypot(x - gx, y - gy) < 6.5)) continue; // 정자 둘레는 빈터
       spots.push([x, y]);
     }
-    let seed = 41;
-    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.24, 2.4, 5), toon('#7a5a3c'), spots.length);
-    const crownCols = ['#5f9a4a', '#4f8a43', '#76a85a', '#3f7a3a'];
-    const crowns = crownCols.map((c) => new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.75, 0), new THREE.MeshLambertMaterial({ color: c, flatShading: true }), spots.length));
-    const cnt = crownCols.map(() => 0);
-    const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
-    spots.forEach(([x, y], i) => {
-      const k = 0.85 + r() * 0.55;
-      mtx.compose(pos.set(x, 1.2 * k, -y), q.identity(), sc.set(k, k, k));
-      trunk.setMatrixAt(i, mtx);
-      const ci = Math.floor(r() * crownCols.length);
-      q.setFromEuler(new THREE.Euler(r(), r() * 6, r()));
-      mtx.compose(pos.set(x, 2.4 * k + 1.3 * k, -y), q, sc.set(k * 1.1, k * 1.3, k * 1.1));
-      crowns[ci].setMatrixAt(cnt[ci]++, mtx);
-    });
-    crowns.forEach((c, i) => {
-      c.count = cnt[i];
-      c.castShadow = opt.shadows;
-      group.add(c);
-    });
-    trunk.castShadow = opt.shadows;
-    group.add(trunk);
+    plantTrees(group, spots, { seed: 41, detail: 1, shadows: opt.shadows, scale: [0.75, 1.15], pineK: 0.08 });
   }
 
   /* 운동장 금(흰 선): 둘레·가운데 선·가운데 원 */

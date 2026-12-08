@@ -1,17 +1,19 @@
 // @ts-nocheck
 /*
- * 3D 광장 — 전북교육청 청사 앞 잔디마당에 업무 분류별 게르(몽골 천막)를 세우고,
- * 천막지기(교직원 캐릭터)에게 말을 걸면 그 업무의 도구를 홀로그램 카드로 띄움.
+ * 3D 광장 — 전북교육청 청사 앞 광장에 업무 분류별 게르(몽골 부스)를 세우고,
+ * 부스 안내원(교직원 캐릭터)에게 말을 걸면 그 업무의 도구를 홀로그램 카드로 띄움.
  * 좌표: site(x=동, y=북, m, 원점 본관 중심) → three(x, 높이, -y)
  */
 import * as THREE from 'three';
 import { makeHQ } from './hq';
 import { animChibi, blob, makeChibi, makeChief, toon, toonGrad, type Chibi } from './chibi';
-import { makeSurround } from './surround';
+import { makeSurround, WATER_T } from './surround';
 import { findPath } from './path';
 import { makeFame, ledTopTex, type FameData } from './fame';
 import { bubble, disposeSprite, lookOpt, makeCrowd, nameTag, playEmote, textSprite, type Emote, type Look } from './crowd';
 import { makeLobby, type Lobby } from './lobby';
+import { makeJJ } from './jj';
+import { makeSky, makeEnv, makePost, grassMaterial, paverTex, flagTex, plantTrees, worldGrain, TREE_T } from './look';
 
 export interface PlazaTool {
   sid: string;
@@ -71,7 +73,7 @@ const FA = [19.5, -19.5], FB = [52.0, -1.2];
 const FL = Math.hypot(FB[0] - FA[0], FB[1] - FA[1]);
 const FN = [(FB[1] - FA[1]) / FL, -(FB[0] - FA[0]) / FL]; // 남동쪽
 const FM = [(FA[0] + FB[0]) / 2, (FA[1] + FB[1]) / 2];
-// 천막 둥근 마당: 앞면에서 48m 앞 잔디마당
+// 부스 둥근 마당: 앞면에서 48m 앞 광장
 const RING_D = 48, R = 26;
 const CS = [FM[0] + FN[0] * RING_D, FM[1] + FN[1] * RING_D];
 // 게이트타워 바닥(대략)
@@ -165,7 +167,7 @@ function sunAt(h: number) {
   return { el, az };
 }
 
-/* ── 캐릭터 생김새 — 천막마다 고정 ── */
+/* ── 캐릭터 생김새 — 부스마다 고정 ── */
 const SKINS = ['#ffdcc4', '#f9d2b4', '#ffe3cf', '#f3c9a8'];
 const HAIRS = ['#2b2320', '#3d2b22', '#5a3b28', '#1f1f28', '#6b4a33', '#2e2a3a'];
 const STYLES = ['short', 'bob', 'pony', 'side', 'bun', 'curly'] as const;
@@ -182,12 +184,16 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   const T = THREE;
   const high = opt.quality === 'high';
   const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: !!(window as any).__plazaShot });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 1.5 : 1.25));
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = high;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
+  // 고화질: 빛 번짐·색보정 후처리(느린 PC는 아래 '자동 낮춤'이 끔)
+  let post = high ? makePost(renderer) : null;
+  let bloomBase = 0.2;
+  let perfDone = !high, perfT = 0, perfN = 0, perfLast = 0;
   const cv = renderer.domElement;
   cv.style.display = 'block';
   cv.style.width = '100%';
@@ -198,7 +204,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
 
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(50, 1, 0.3, 2400);
-  scene.fog = new T.Fog('#dfeaf3', 200, 1000);
+  scene.fog = new T.FogExp2('#dfeaf3', 0.0017); // 멀수록 뿌옇게(대기 원근)
 
   /* 빛 */
   const hemi = new T.HemisphereLight(0xeaf2ff, 0x8a8170, 1.6);
@@ -209,7 +215,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   const SC = W((CS[0] + FM[0]) / 2, (CS[1] + FM[1]) / 2);
   if (high) {
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(4096, 4096);
     const s = sun.shadow.camera;
     s.left = -78;
     s.right = 78;
@@ -217,26 +223,17 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     s.bottom = -78;
     s.near = 1;
     s.far = 400;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.05;
   }
 
-  /* 하늘 */
-  const skyU = { top: { value: new T.Color('#7fb2e5') }, hor: { value: new T.Color('#dcebf7') } };
-  const sky = new T.Mesh(
-    new T.SphereGeometry(1500, 32, 16),
-    new T.ShaderMaterial({
-      uniforms: skyU,
-      side: T.BackSide,
-      depthWrite: false,
-      fog: false,
-      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader:
-        'uniform vec3 top; uniform vec3 hor; varying vec3 vP; void main(){ float h = max(vP.y, 0.0); vec3 c = mix(hor, top, pow(h, 0.55)); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}',
-    }),
-  );
-  sky.renderOrder = -10;
+  /* 하늘(구름·해 무리) + 환경맵 */
+  const SKY = makeSky(1500);
+  const skyU = SKY.U;
+  const sky = SKY.mesh;
   scene.add(sky);
+  const ENV = makeEnv(renderer, SKY.mat);
+  let envKey = '';
   // 별
   const starG = new T.BufferGeometry();
   {
@@ -270,17 +267,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   scene.add(moon);
 
   /* 땅 */
-  const grassTex = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#8fb767';
-    g.fillRect(0, 0, w, h);
-    const r = seeded(3);
-    for (let i = 0; i < 2600; i++) {
-      g.fillStyle = r() < 0.5 ? 'rgba(70,110,45,.18)' : 'rgba(190,220,140,.16)';
-      g.fillRect(r() * w, r() * h, 2, 3 + r() * 3);
-    }
-  });
-  const ground = new T.Mesh(new T.PlaneGeometry(2400, 2400), new T.MeshLambertMaterial({ map: grassTex }));
-  grassTex.repeat.set(240, 240);
+  const ground = new T.Mesh(new T.PlaneGeometry(2400, 2400), grassMaterial(6));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -288,9 +275,11 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   const SUR = makeSurround(scene, {
     shadows: high,
     low: !high,
-    // 가로수를 심지 않을 곳: 청사·광장·주차장·천막 마당
+    // 가로수를 심지 않을 곳: 청사·광장·주차장·부스 마당
     avoid: (x, y) => BLOCKS.some((b) => inPoly([x, y], b)) || inPoly([x, y], SITE.plaza) || inPoly([x, y], SITE.parking) || Math.hypot(x - CS[0], y - CS[1]) < R + 9,
   });
+  /* 전주교육지원청 동네(실제 자리: 동쪽 3.1km·북쪽 2.9km) — 「바로 가기」로 이동 */
+  const JJ = makeJJ(scene, { shadows: high, onLoad: () => applyHour(hourShown) });
   /** 걸어 다닐 수 있는 범위(본관 중심 반지름, m) — 넣어 둔 동네 전체 */
   const WALK_R = 620;
   const flat = (poly: number[][], mat: THREE.Material, y: number, uvSize = 0) => {
@@ -332,23 +321,16 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     for (let i = 0; i < 4; i++) g.fillRect(i * 32, 0, 2, h * 0.55);
     g.fillRect(0, h * 0.55, w, 2);
   });
-  const pave = new T.MeshLambertMaterial({ map: paveTex });
+  const PV = paverTex();
+  const pave = new T.MeshStandardMaterial({ map: PV.map, normalMap: PV.normal, normalScale: new T.Vector2(0.8, 0.8), roughness: 0.82, envMapIntensity: 0.7 });
   flat(SITE.plaza, pave, 0.04, 6);
-  flat(SITE.parking, new T.MeshLambertMaterial({ map: parkTex }), 0.03, 10);
-  // 둥근 천막 마당: 천막이 서는 고리길 + 가운데 원
-  const stoneTex = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#e4dccb';
-    g.fillRect(0, 0, w, h);
-    const r = seeded(11);
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle = `rgba(${150 + r() * 40},${135 + r() * 30},${110 + r() * 30},.10)`;
-      const x = r() * w, y = r() * h, s = 18 + r() * 26;
-      rr(g, x, y, s, s * (0.6 + r() * 0.5), 6);
-      g.fill();
-    }
-  });
+  flat(SITE.parking, worldGrain(new T.MeshStandardMaterial({ map: parkTex, roughness: 0.9 }), { scale: 5, amount: 0.7 }), 0.03, 10);
+  // 둥근 부스 마당: 부스가 서는 고리길 + 가운데 원
+  const FG = flagTex();
+  const stoneTex = FG.map;
+  const stoneM = () => new T.MeshStandardMaterial({ map: FG.map, normalMap: FG.normal, normalScale: new T.Vector2(0.9, 0.9), roughness: 0.8, envMapIntensity: 0.7 });
   stoneTex.repeat.set(1, 1);
-  const ringPath = new T.Mesh(new T.RingGeometry(R - 5.2, R + 4.2, 96, 1), new T.MeshLambertMaterial({ map: stoneTex }));
+  const ringPath = new T.Mesh(new T.RingGeometry(R - 5.2, R + 4.2, 96, 1), stoneM());
   {
     const pos = ringPath.geometry.attributes.position, uv = ringPath.geometry.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / 7, pos.getY(i) / 7);
@@ -357,32 +339,47 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   ringPath.position.copy(W(CS[0], CS[1], 0.05));
   ringPath.receiveShadow = true;
   scene.add(ringPath);
-  const center = new T.Mesh(new T.CircleGeometry(6.5, 64), new T.MeshLambertMaterial({ map: stoneTex }));
+  // 부스 마당은 잔디 없이 판석 포장(실제 청사 앞 광장처럼): 고리 안쪽 + 바깥 둘레
+  {
+    const yard = (geo: THREE.BufferGeometry, y: number) => {
+      const pos = geo.attributes.position, uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / 6, pos.getY(i) / 6);
+      const m = new T.Mesh(geo, pave);
+      m.rotation.x = -Math.PI / 2;
+      m.position.copy(W(CS[0], CS[1], y));
+      m.receiveShadow = true;
+      scene.add(m);
+    };
+    yard(new T.CircleGeometry(R - 5.1, 96), 0.042);
+    yard(new T.RingGeometry(R + 4.1, R + 30, 128, 1), 0.036);
+  }
+  const center = new T.Mesh(new T.CircleGeometry(6.5, 64), stoneM());
   center.rotation.x = -Math.PI / 2;
   center.position.copy(W(CS[0], CS[1], 0.055));
   center.receiveShadow = true;
   scene.add(center);
   // 고리 테두리 무늬
   for (const rr0 of [R - 5.2, R + 4.2, 6.5]) {
-    const e = new T.Mesh(new T.RingGeometry(rr0 - 0.18, rr0 + 0.18, 128), new T.MeshLambertMaterial({ color: '#b9a98c' }));
+    const e = new T.Mesh(new T.RingGeometry(rr0 - 0.18, rr0 + 0.18, 128), new T.MeshStandardMaterial({ color: '#a8977a', roughness: 0.7 }));
+    e.receiveShadow = true;
     e.rotation.x = -Math.PI / 2;
     e.position.copy(W(CS[0], CS[1], 0.07));
     scene.add(e);
   }
-  // 청사 광장 → 천막 마당 길
+  // 청사 광장 → 부스 마당 길
   {
     const a = [FM[0] + FN[0] * 14, FM[1] + FN[1] * 14], b = [CS[0] - FN[0] * (R - 3), CS[1] - FN[1] * (R - 3)];
     const px = -FN[1], py = FN[0], hw = 3.2;
-    flat([[a[0] + px * hw, a[1] + py * hw], [b[0] + px * hw, b[1] + py * hw], [b[0] - px * hw, b[1] - py * hw], [a[0] - px * hw, a[1] - py * hw]], new T.MeshLambertMaterial({ map: stoneTex }), 0.045, 7);
+    flat([[a[0] + px * hw, a[1] + py * hw], [b[0] + px * hw, b[1] + py * hw], [b[0] - px * hw, b[1] - py * hw], [a[0] - px * hw, a[1] - py * hw]], stoneM(), 0.045, 7);
     // 가운데로 이어지는 짧은 길
     const c = [CS[0] - FN[0] * 6, CS[1] - FN[1] * 6];
-    flat([[b[0] + px * 2.4, b[1] + py * 2.4], [c[0] + px * 2.4, c[1] + py * 2.4], [c[0] - px * 2.4, c[1] - py * 2.4], [b[0] - px * 2.4, b[1] - py * 2.4]], new T.MeshLambertMaterial({ map: stoneTex }), 0.046, 7);
+    flat([[b[0] + px * 2.4, b[1] + py * 2.4], [c[0] + px * 2.4, c[1] + py * 2.4], [c[0] - px * 2.4, c[1] - py * 2.4], [b[0] - px * 2.4, b[1] - py * 2.4]], stoneM(), 0.046, 7);
   }
 
   /* 청사 */
   const NIGHT_MATS: [THREE.MeshStandardMaterial, number][] = [];
   const hqStart = scene.children.length;
-  const HQ = makeHQ(T, scene, NIGHT_MATS);
+  const HQ = makeHQ(T, scene, NIGHT_MATS, { onLoad: () => applyHour(hourShown) });
   const ENT = HQ.ENT;
   const BLOCK_NOW = [HQ.MAIN, FRONT, ANNEX, TOWER];
   let world: 'out' | 'in' = 'out';
@@ -412,30 +409,13 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       const p = [CS[0] - 20 + Math.cos(a) * d, CS[1] + 18 + Math.sin(a) * d];
       if (ok(p)) spots.push(p);
     }
-    const trunk = new T.InstancedMesh(new T.CylinderGeometry(0.18, 0.26, 2.2, 6), toon('#7a5a3c'), spots.length);
-    const crowns = ['#5f9a4a', '#4f8a43', '#76a85a'].map((c) => new T.InstancedMesh(new T.IcosahedronGeometry(1.9, 0), new T.MeshLambertMaterial({ color: c, flatShading: true }), spots.length));
-    const mtx = new T.Matrix4(), q = new T.Quaternion(), s = new T.Vector3();
-    const cnt = [0, 0, 0];
-    spots.forEach((p, i) => {
-      const k = 0.8 + r() * 0.6;
-      mtx.compose(W(p[0], p[1], 1.1 * k), q, s.set(k, k, k));
-      trunk.setMatrixAt(i, mtx);
-      const ci = Math.floor(r() * 3);
-      q.setFromEuler(new T.Euler(r(), r() * 6, r()));
-      mtx.compose(W(p[0], p[1], 2.2 * k + 1.3 * k), q, s.set(k * (1 + r() * 0.2), k * (1.15 + r() * 0.3), k * (1 + r() * 0.2)));
-      crowns[ci].setMatrixAt(cnt[ci]++, mtx);
-      q.identity();
-    });
-    crowns.forEach((c, i) => {
-      c.count = cnt[i];
-      c.castShadow = true;
-      scene.add(c);
-    });
-    trunk.castShadow = true;
-    scene.add(trunk);
+    plantTrees(scene, spots, { seed: 29, detail: 2, shadows: high, scale: [0.7, 1.1], pineK: 0.25 });
   }
 
-  /* 천막(행사용 고깔 천막) */
+  const wind = { value: 0 };
+  const grassMesh: THREE.InstancedMesh | null = null;
+
+  /* 부스(행사용 고깔 부스) */
   const N = tents.length;
   const gapDir = Math.atan2(-FN[1], -FN[0]);
   const fullArc = Math.PI * 2 - (2 * 46 * Math.PI) / 180;
@@ -504,7 +484,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     }, false);
 
   // 밤에 바뀌는 재질 모음
-  const tentGlow: THREE.MeshToonMaterial[] = [];
+  const tentGlow: THREE.MeshStandardMaterial[] = [];
   const doorGlow: THREE.MeshBasicMaterial[] = [];
   const bulbs: THREE.MeshBasicMaterial[] = [];
   const pools: THREE.MeshBasicMaterial[] = [];
@@ -531,7 +511,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   interface TentObj {
     pos: THREE.Vector3;
     f: THREE.Vector3; // 문 → 마당 가운데 방향
-    r: THREE.Vector3; // 마당에서 천막을 볼 때 오른쪽
+    r: THREE.Vector3; // 마당에서 부스를 볼 때 오른쪽
     npc: Chibi;
     npcPos: THREE.Vector3;
     npcYaw: number;
@@ -542,9 +522,9 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   }
   const TENTS: TentObj[] = [];
   const hitList: THREE.Object3D[] = [];
-  // 행사용 고깔 천막(흔히 '몽골텐트') — 정사각 바닥, 은색 기둥, 뾰족한 흰 지붕, 흰 벽 + 아래 색 띠, 앞은 열림
+  // 행사용 고깔 부스(흔히 '몽골텐트') — 정사각 바닥, 은색 기둥, 뾰족한 흰 지붕, 흰 벽 + 아래 색 띠, 앞은 열림
   const S = 2.5, EH = 2.3, RH2 = 2.5; // 반폭, 처마 높이, 지붕 높이
-  const RW = S; // 다른 곳(꼬마전구 등)에서 쓰는 천막 반폭
+  const RW = S; // 다른 곳(꼬마전구 등)에서 쓰는 부스 반폭
   const WH = EH;
   const canvasWall = (col: string) =>
     canvasTex(256, 256, (g, w, h) => {
@@ -592,7 +572,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     const col = tc.color;
     const wt = canvasWall(col);
     // 벽: 뒤·왼쪽·오른쪽 (앞은 열어 둠). 밤에는 안쪽 불빛이 천에 비침
-    const wallM = new T.MeshToonMaterial({ color: '#ffffff', map: wt, gradientMap: toonGrad(), emissive: '#ffe2b8', emissiveMap: wt, emissiveIntensity: 0, side: T.DoubleSide });
+    const wallM = new T.MeshStandardMaterial({ color: '#ffffff', map: wt, roughness: 0.92, emissive: '#ffe2b8', emissiveMap: wt, emissiveIntensity: 0, side: T.DoubleSide, envMapIntensity: 0.8 });
     wallM.userData.glowK = 0.7;
     tentGlow.push(wallM);
     const wall = new T.Group();
@@ -625,7 +605,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       g.add(foot);
     }
     // 지붕
-    const roofM = new T.MeshToonMaterial({ color: '#fdfdfb', gradientMap: toonGrad(), side: T.DoubleSide, emissive: '#ffe2b8', emissiveIntensity: 0 });
+    const roofM = new T.MeshStandardMaterial({ color: '#fbfbf7', roughness: 0.88, side: T.DoubleSide, emissive: '#ffe2b8', emissiveIntensity: 0, envMapIntensity: 0.8 });
     roofM.userData.glowK = 0.35;
     tentGlow.push(roofM);
     const roof = new T.Mesh(roofGeo, roofM);
@@ -644,7 +624,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       g2.fillStyle = col;
       g2.fillRect(0, h - 12, w, 12);
     }, false);
-    const valM = new T.MeshToonMaterial({ map: valT, gradientMap: toonGrad(), side: T.DoubleSide, emissive: '#ffe2b8', emissiveMap: valT, emissiveIntensity: 0 });
+    const valM = new T.MeshStandardMaterial({ map: valT, roughness: 0.9, side: T.DoubleSide, emissive: '#ffe2b8', emissiveMap: valT, emissiveIntensity: 0 });
     valM.userData.glowK = 0.4;
     tentGlow.push(valM);
     for (const [x, z, ry] of [[0, -S - 0.12, 0], [-S - 0.12, 0, Math.PI / 2], [S + 0.12, 0, -Math.PI / 2]] as const) {
@@ -686,7 +666,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     mat.position.y = 0.07;
     g.add(mat);
     const dz = S;
-    // 천막 위 이름표
+    // 부스 위 이름표
     const label = new T.Sprite(new T.SpriteMaterial({ map: labelTex(tc.label, col), transparent: true, depthWrite: false, toneMapped: false }));
     label.scale.set(4.6, 1.08, 1);
     label.position.copy(pos).setY(EH + RH2 + 1.0);
@@ -694,7 +674,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     scene.add(label);
     // 밤 불빛
     pool(pos.clone().add(f.clone().multiplyScalar(dz + 1.2)), 2.6, 0.9);
-    // 천막지기
+    // 부스 안내원
     const r = seeded(101 + i * 17);
     const style = STYLES[i % STYLES.length];
     const npc = makeChibi({
@@ -714,7 +694,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     const npcYaw = Math.atan2(f.x, f.z);
     npc.root.rotation.y = npcYaw;
     scene.add(npc.root);
-    // 머리 위 느낌표(아직 안 들른 천막)
+    // 머리 위 느낌표(아직 안 들른 부스)
     const mark = new T.Sprite(
       new T.SpriteMaterial({
         map: canvasTex(128, 128, (g2) => {
@@ -752,7 +732,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     TENTS.push({ pos, f, r: rr2, npc, npcPos, npcYaw, hit, mark, label, visited: Boolean(opt.visited?.includes(i)) });
   });
 
-  /* 꼬마전구 줄 — 이웃한 천막 지붕 끝을 잇는 고리 */
+  /* 꼬마전구 줄 — 이웃한 부스 지붕 끝을 잇는 고리 */
   {
     const pts: THREE.Vector3[] = [];
     const lineM = new T.LineBasicMaterial({ color: '#5a4636' });
@@ -760,7 +740,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     const eave = (t: TentObj, side: number) => t.pos.clone().add(t.r.clone().multiplyScalar(side * (RW + 0.1))).add(t.f.clone().multiplyScalar(RW)).setY(WH - 0.05);
     for (let k = 0; k < TENTS.length - 1; k++) {
       const a = eave(TENTS[k], 1), b = eave(TENTS[k + 1], -1);
-      // 천막 순서와 r 방향이 반대일 수 있어 가까운 끝끼리 이음
+      // 부스 순서와 r 방향이 반대일 수 있어 가까운 끝끼리 이음
       const a2 = eave(TENTS[k], -1), b2 = eave(TENTS[k + 1], 1);
       const [A, B] = a.distanceTo(b) < a2.distanceTo(b2) ? [a, b] : [a2, b2];
       const curve: THREE.Vector3[] = [];
@@ -823,7 +803,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     });
   }
 
-  /* 명예의 전당: 천막 마당 한가운데 — 앞이 시작 자리(청사 반대편)를 봄 */
+  /* 명예의 전당: 부스 마당 한가운데 — 앞이 시작 자리(청사 반대편)를 봄 */
   const FAME = opt.fame ? makeFame(opt.fame, high) : null;
   if (FAME) {
     FAME.group.position.copy(W(CS[0], CS[1], 0.05));
@@ -856,7 +836,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     });
   let lastDarkK = 0;
   [me.root, ...TENTS.map((t) => t.npc.root)].forEach(lift);
-  /* 교육감: 청사에서 천막 마당으로 들어오는 길목 옆에서 맞이함 — 말 걸면 인사하고 인사말 한 구절 */
+  /* 교육감: 청사에서 부스 마당으로 들어오는 길목 옆에서 맞이함 — 말 걸면 인사하고 인사말 한 구절 */
   const CHIEF_QUOTES = ['모두가 빛나게, 다함께 새롭게', '살아가는 힘을 키우는 전북교육', '교육은 속도가 아니라 방향입니다'];
   const chief = (() => {
     const c = makeChief();
@@ -894,7 +874,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   const greetChief = () => {
     if (!chief || world !== 'out') return;
     const q = CHIEF_QUOTES[chief.q++ % CHIEF_QUOTES.length];
-    // 손 모아 꾸벅 → 인사말(말하기) → 팔 뻗어 천막 마당 안내 → 손 흔들기
+    // 손 모아 꾸벅 → 인사말(말하기) → 팔 뻗어 부스 마당 안내 → 손 흔들기
     chiefDo('bow');
     chief.seq = [[1.6, 'say:' + q], [4.6, 'point'], [7.0, 'wave']];
     chief.busyT = 8.2;
@@ -955,7 +935,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     pathM.opacity = 0.9;
   };
 
-  // 시작 자리: 천막 마당 안, 청사 반대편 — 청사 쪽을 보면 명예의 전당·천막·청사가 한눈에
+  // 시작 자리: 부스 마당 안, 청사 반대편 — 청사 쪽을 보면 명예의 전당·부스·청사가 한눈에
   const start = W(CS[0] + FN[0] * 14, CS[1] + FN[1] * 14);
   const P = { pos: start.clone(), yaw: Math.atan2(-FN[0], FN[1]), speed: 0, target: null as THREE.Vector3 | null, goTalk: -1, goDoor: false, path: [] as THREE.Vector3[] };
   // 플레이어가 청사를 보도록: three 앞쪽(+z)이 향할 방향 = 청사 쪽(-FN) → world(-FN0, 0, FN1)
@@ -963,7 +943,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
 
   /* 카메라 */
   const narrow = host.clientWidth < host.clientHeight;
-  // 세로 화면은 좌우가 좁아 청사 쪽을 보면 천막이 안 보임 → 마당 안쪽(천막들)을 보며 시작
+  // 세로 화면은 좌우가 좁아 청사 쪽을 보면 부스가 안 보임 → 마당 안쪽(부스들)을 보며 시작
   // (세로 화면도 같은 쪽 — 명예의 전당이 정면)
   const cam = {
     yaw: P.yaw + Math.PI, // 카메라는 플레이어 뒤
@@ -1239,15 +1219,38 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     placeSun();
     sun.intensity = 2.5 * sstep(-2, 12, elD);
     sun.color.copy(C3('#ffffff', '#ffa45c', warm));
-    hemi.intensity = 0.42 + 1.3 * day;
+    hemi.intensity = 0.4 + 0.95 * day;
     hemi.color.copy(C3('#3a4a7e', '#eaf2ff', day));
     hemi.groundColor.copy(C3('#1a1d26', '#8a8170', day));
     fill.intensity = 0.6 * day + 0.55 * night;
     fill.color.copy(C3('#8fa6ff', '#dfe8ff', day));
-    const top = C3(C3('#0a1430', '#3f5a96', sstep(-14, -4, elD)), '#6fa7e0', sstep(0, 14, elD));
+    const top = C3(C3('#070f26', '#36508c', sstep(-14, -4, elD)), '#4f8ed8', sstep(0, 14, elD));
     const hor = C3(C3('#1d2a4c', '#f0a06a', sstep(-12, -3, elD)), '#d7e8f6', sstep(2, 16, elD));
     skyU.top.value.copy(top);
     skyU.hor.value.copy(hor);
+    skyU.sunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+    skyU.sunCol.value.copy(C3('#fff3dc', '#ff9a55', warm));
+    skyU.night.value = night;
+    const dusk = sstep(-10, -1, elD), noon = sstep(2, 16, elD);
+    skyU.cloudLit.value.copy(C3(C3('#2a3350', '#ffc39a', dusk), '#ffffff', noon));
+    skyU.cloudDark.value.copy(C3(C3('#10141f', '#6f6580', dusk), '#a3b1c2', noon));
+    skyU.cloudK.value = 0.35 + 0.65 * sstep(-12, -2, elD);
+    // 환경맵: 15분 단위로 다시 굽기
+    const ek = (Math.round(h * 4) / 4).toFixed(2);
+    if (ek !== envKey) {
+      envKey = ek;
+      scene.environment = ENV.update(C3('#0b0e14', '#66734f', day));
+    }
+    if (post) {
+      post.bloom.threshold = 0.92 - 0.3 * dark;
+      post.bloom.strength = 0.16 + 0.7 * dark;
+      post.bloom.radius = 0.45 + 0.2 * dark;
+      post.U.warm.value.set(0.016, 0.006, -0.014).multiplyScalar(1 - dark * 0.7);
+      post.U.cool.value.set(-0.006, 0.0, 0.016);
+      post.U.sat.value = 1.07 - 0.08 * dark;
+      post.U.con.value = 0.16;
+      bloomBase = post.bloom.strength;
+    }
     scene.fog.color.copy(hor);
     starM.opacity = sstep(-2, -10, elD) * 0.9;
     moonM.opacity = sstep(-2, -10, elD);
@@ -1271,6 +1274,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       if (m?.userData?.photo) m.emissiveIntensity = 0.72 - 0.28 * dark;
     });
     SUR.setDark(dark);
+    JJ.setDark(dark);
     for (const m of doorGlow) m.color.copy(C3('#2a1c12', '#ffc070', dark));
     for (const m of bulbs) m.color.copy(m.userData.base).multiplyScalar(0.35 + 0.9 * dark);
     for (const m of signs) m.color.copy(C3('#f4f1ea', '#d8c3a0', dark));
@@ -1308,6 +1312,8 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     vw = Math.max(1, r.width);
     vh = Math.max(1, r.height);
     renderer.setSize(vw, vh, false);
+    const pr = renderer.getPixelRatio();
+    post?.setSize(Math.round(vw * pr), Math.round(vh * pr));
     camera.aspect = vw / vh;
     camera.fov = vw < vh ? 62 : 50;
     camera.updateProjectionMatrix();
@@ -1325,6 +1331,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     if (BLOCK_NOW.some((b) => inPoly(p, b))) return true;
     if (SUR.inBuilding(p[0], p[1], RAD) || SUR.inWater(p[0], p[1])) return true;
     if (FAME && Math.hypot(p[0] - CS[0], p[1] - CS[1]) < 4.75 + RAD) return true; // 명예의 전당 단
+    if (JJ.near(p[0], p[1])) return JJ.inBuilding(p[0], p[1], RAD);
     if (Math.hypot(p[0], p[1]) > WALK_R) return true;
     for (const c of canopyCols) if (Math.hypot(x - c.x, z - c.z) < 0.25 + RAD) return true;
     for (const t of TENTS) {
@@ -1466,7 +1473,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     t.npc.wave = 1.2;
     t.npc.hop = 1;
     if (i >= 0) TENTS[i].visited = true;
-    // 대화 첫 장면: 천막지기와 나를 함께
+    // 대화 첫 장면: 부스 안내원과 나를 함께
     // 안내 데스크는 직원이 계산대 뒤에 있어 조금 높이서 봄
     const hy = i === DESK ? 1.25 : 0.95, up = i === DESK ? 1.6 : 0.9, back = i === DESK ? 5.6 : 4.3;
     const look = t.npcPos.clone().add(t.f.clone().multiplyScalar(0.8)).add(t.r.clone().multiplyScalar(-0.35)).setY(hy);
@@ -1510,7 +1517,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     hideCards();
     talking = -1;
     holo.tent = -1;
-    // 대화가 끝나면 카메라는 마당(트인 쪽)에서 내 캐릭터를 바라봄 — 천막·건물이 시야를 가리지 않게
+    // 대화가 끝나면 카메라는 마당(트인 쪽)에서 내 캐릭터를 바라봄 — 부스·건물이 시야를 가리지 않게
     P.yaw = Math.atan2(t.f.x, t.f.z);
     cam.yaw = Math.atan2(t.f.x, t.f.z) + 0.35;
     cam.pitch = 0.32;
@@ -1897,7 +1904,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     P.goTalk = -1;
     P.goDoor = true;
   }
-  /** 광장(천막 마당)으로 돌아가기 — 멀리 나갔을 때 */
+  /** 광장(부스 마당)으로 돌아가기 — 멀리 나갔을 때 */
   function goHome() {
     if (world === 'in') return;
     if (talking !== -1) endTalk(true);
@@ -1909,6 +1916,27 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       cam.yaw = P.yaw + Math.PI;
       cam.pitch = 0.42;
       cam.dist = Math.min(cam.dist, 16);
+      const fp = followPose();
+      cam.pos.copy(fp.pos);
+      cam.look.copy(fp.look);
+      cam.mode = 'follow';
+      cam.t = 1;
+    });
+  }
+  /** 전주교육지원청 현관 앞으로 이동 */
+  function goJJ() {
+    if (world === 'in') return;
+    if (talking !== -1) endTalk(true);
+    if (cam.mode === 'intro') skipIntro();
+    fadeSwap(() => {
+      P.pos.copy(W(JJ.spawn[0], JJ.spawn[1]));
+      P.target = null;
+      P.path = [];
+      P.yaw = JJ.spawnYaw;
+      cam.yaw = P.yaw + Math.PI;
+      cam.pitch = 0.32;
+      cam.dist = 16;
+      placeSun();
       const fp = followPose();
       cam.pos.copy(fp.pos);
       cam.look.copy(fp.look);
@@ -2041,7 +2069,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       pin.scale.setScalar(1 + (0.9 - pin.material.opacity) * 0.8);
     }
 
-    // 가까운 천막지기 / 안내 데스크
+    // 가까운 부스 안내원 / 안내 데스크
     let best: number | 'desk' | 'fame' | 'chief' | null = null, bd = 3.6;
     if (world === 'out') {
       // 정문: 다가가면 문이 열리고, 문 앞까지 오면 로비로
@@ -2091,7 +2119,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     if (world === 'out') TENTS.forEach((tt, i) => {
       const d = Math.hypot(tt.npcPos.x - P.pos.x, tt.npcPos.z - P.pos.z);
       if (d < bd) (bd = d), (best = i);
-      // 천막지기: 가까이 오면 나를 봄
+      // 부스 안내원: 가까이 오면 나를 봄
       const dd = d;
       let want = tt.npcYaw;
       if (dd < 9 || talking === i) want = Math.atan2(P.pos.x - tt.npcPos.x, P.pos.z - tt.npcPos.z);
@@ -2284,7 +2312,34 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     });
     if (talking !== -1) anchorOf(talking).npc.talk = speaking ? 1 : 0;
 
-    renderer.render(world === 'in' && lobby ? lobby.scene : scene, camera);
+    wind.value = t;
+    TREE_T.value = t;
+    WATER_T.value = t;
+    skyU.time.value = t;
+    if (post) {
+      // 홀로그램 카드를 볼 때는 번짐을 줄여 글씨를 또렷하게
+      post.bloom.strength += ((cam.mode === 'holo' || cam.mode === 'talk' ? bloomBase * 0.35 : bloomBase) - post.bloom.strength) * Math.min(1, dt * 4);
+      post.render(world === 'in' && lobby ? lobby.scene : scene, camera, t);
+    } else renderer.render(world === 'in' && lobby ? lobby.scene : scene, camera);
+    // 느린 PC 자동 낮춤: 걷기 화면 첫 4초 평균이 초당 26장 아래면 후처리·풀포기를 끔
+    if (!perfDone && cam.mode === 'follow' && !document.hidden) {
+      const pn = performance.now();
+      if (perfLast) {
+        perfT += (pn - perfLast) / 1000;
+        perfN++;
+      }
+      perfLast = pn;
+      if (perfT > 4) {
+        perfDone = true;
+        if (perfN / perfT < 26 && !(window as any).__plazaShot) {
+          post?.dispose();
+          post = null;
+          if (grassMesh) grassMesh.visible = false;
+          renderer.setPixelRatio(1);
+          resize();
+        }
+      }
+    }
     if (!readySent) {
       readySent = true;
       emit({ type: 'ready' });
@@ -2345,7 +2400,8 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     walkTo: (i: number) => walkToTent(i),
     goLobby,
     goHome,
-    /** 광장 중심(천막 마당)에서 떨어진 거리(m) */
+    goJJ,
+    /** 광장 중심(부스 마당)에서 떨어진 거리(m) */
     away: () => (world === 'out' ? Math.hypot(P.pos.x - start.x, P.pos.z - start.z) : 0),
     talkDesk: () => world === 'in' && startTalk(DESK),
     /** 교육감에게 인사 */
@@ -2368,7 +2424,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     speak: (on: boolean) => (speaking = on),
     near: () => near,
     shot: () => cv.toDataURL('image/png'),
-    debug: { P, cam, TENTS, ENT, startTalk, showTools, applyHour, holo, cards, camera, enterLobby, exitLobby, get lobby() { return lobby; }, openBook, crowd, SUR, HQ, goTo, blocked },
+    debug: { scene, renderer, get post() { return post; }, P, cam, TENTS, ENT, startTalk, showTools, applyHour, holo, cards, camera, enterLobby, exitLobby, get lobby() { return lobby; }, openBook, crowd, SUR, HQ, goTo, blocked },
     destroy() {
       cancelAnimationFrame(raf);
       crowd.clear();
@@ -2390,6 +2446,8 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
         lobby.video.removeAttribute('src');
         lobby.video.load();
       }
+      post?.dispose();
+      ENV.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       cv.remove();

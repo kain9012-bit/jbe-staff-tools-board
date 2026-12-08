@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Building2, ChevronDown, Search, ExternalLink, Footprints, LayoutGrid, Maximize2, Minimize2, Moon, Sun, Clock3, X, Pencil, Shuffle, Users, Check, Home, Trophy } from 'lucide-react';
+import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Building2, ChevronDown, Search, ExternalLink, Footprints, LayoutGrid, Maximize2, Minimize2, Moon, Sun, Clock3, X, Pencil, Shuffle, Users, Check, Home, Trophy, School } from 'lucide-react';
 import { allTools, splitAuthor, type Model } from '../lib/stats';
 import { KEYWORD_CHIPS, chipFields, chipMatcher } from '../lib/keywords';
 import { summaryOf, summaryText, type ToolSummary } from '../lib/summaries';
@@ -15,14 +15,14 @@ import suitUrl from '../fonts/SUIT-Variable.woff2';
 import eduUrl from '../fonts/GangwonEduPowerExtraBoldA.woff';
 
 /**
- * 3D 광장 — 업무별 둘러보기(업무 분류 20개)를 청사 앞 잔디마당의 천막으로 보여 주는 시범 화면.
- * 천막 = 업무 분류, 천막지기에게 말을 걸면 그 업무의 도구가 홀로그램 카드로 뜸.
+ * 3D 광장 — 업무별 둘러보기(업무 분류 20개)를 청사 앞 광장의 부스로 보여 주는 시범 화면.
+ * 부스 = 업무 분류, 부스 안내원에게 말을 걸면 그 업무의 도구가 홀로그램 카드로 뜸.
  * 웹판(Vercel)에만 있음. 서버판(도커)에는 없음
  */
 
-/** 천막 색 · 천막지기가 든 물건 */
+/** 부스 색 · 부스 안내원이 든 물건 */
 const LOOK: Record<string, { color: string; prop: string; line: string }> = {
-  '공문·문서': { color: '#2f6fb3', prop: 'doc', line: '어서 오세요! 공문 쓰고, 한글 파일 고치고… 문서 일에 쓰는 도구를 모아 둔 천막이에요.' },
+  '공문·문서': { color: '#2f6fb3', prop: 'doc', line: '어서 오세요! 공문 쓰고, 한글 파일 고치고… 문서 일에 쓰는 도구를 모아 둔 부스예요.' },
   '엑셀·데이터': { color: '#2e9e6a', prop: 'laptop', line: '엑셀 취합에 지치셨죠? 표를 합치고 다듬는 데이터 도구들이 여기 있어요.' },
   '에듀파인·품의': { color: '#c0584a', prop: 'stamp', line: '품의·기안 준비를 돕는 도구들이에요. 결재 올리기 전에 한번 둘러보세요.' },
   '계약·물품': { color: '#b7863a', prop: 'box', line: '물품 구매, 계약, 견적… 손이 많이 가는 일을 덜어 줄 도구들이에요.' },
@@ -31,11 +31,11 @@ const LOOK: Record<string, { color: string; prop: string; line: string }> = {
   '수업·학급': { color: '#e8554e', prop: 'book', line: '수업 준비와 학급 운영을 돕는 도구들이 모여 있어요.' },
   '복무·인사·일정': { color: '#7a5ea8', prop: 'calendar', line: '복무, 인사, 일정 챙기기를 도와주는 도구들이에요.' },
   '안내·검색·AI': { color: '#2fa39a', prop: 'magnifier', line: '찾고, 묻고, 안내받는 도구들이에요. 궁금한 게 있으면 여기부터!' },
-  '종합 도구 모음': { color: '#d65a3a', prop: 'toolbox', line: '여러 기능을 한데 묶은 종합 도구 천막이에요.' },
+  '종합 도구 모음': { color: '#d65a3a', prop: 'toolbox', line: '여러 기능을 한데 묶은 종합 도구 부스예요.' },
   '급여·4대보험': { color: '#5b6ee1', prop: 'calc', line: '급여와 4대보험 업무를 돕는 도구들이에요.' },
   '학교회계': { color: '#4f8f5a', prop: 'coins', line: '학교회계 업무를 돕는 도구들을 모았어요.' },
   '학교운영위원회': { color: '#8a6f5a', prop: 'clipboard', line: '학교운영위원회 업무에 쓰는 도구들이에요.' },
-  '급식': { color: '#f08a24', prop: 'ladle', line: '급식 천막에 오신 걸 환영해요! 급식 업무 도구를 보여 드릴게요.' },
+  '급식': { color: '#f08a24', prop: 'ladle', line: '급식 부스에 오신 걸 환영해요! 급식 업무 도구를 보여 드릴게요.' },
   '행사·시험': { color: '#d65aa4', prop: 'megaphone', line: '행사와 시험 준비를 돕는 도구들이에요.' },
   '교육공무직': { color: '#3f6e8c', prop: 'mug', line: '교육공무직 업무에 쓰는 도구들이에요.' },
   '메신저': { color: '#f2b51d', prop: 'tablet', line: '메신저 쪽지 보내고, 받은 파일 챙기는 일을 돕는 도구들이에요.' },
@@ -51,7 +51,7 @@ const TAG_CLS: Record<string, string> = {
   external: 'bg-[#0f9a72] text-white',
 };
 
-/** 들른 천막 — 이 브라우저에만 기억(다시 들어와도 유지) */
+/** 들른 부스 — 이 브라우저에만 기억(다시 들어와도 유지) */
 const VKEY = 'plaza:visited';
 /** 내 이름·모습 — 이 브라우저에 기억. 처음이면 임의로 */
 const MEKEY = 'plaza:me';
@@ -95,7 +95,7 @@ const LINE2 = '이 업무에 쓸 수 있는 도구들이에요. 카드를 눌러
 type Tool = PlazaTool & { url: string; board: string };
 type Tent = PlazaTent & { tools: Tool[] };
 
-/** 천막(업무 분류)별 도구 + 로비 서가용 전체·많이 찾는·새로 올라온 도구 */
+/** 부스(업무 분류)별 도구 + 로비 서가용 전체·많이 찾는·새로 올라온 도구 */
 type FameMaker = { person: string; org: string; r7: number; week: number; views: number; tools: { tool: Tool; r7: number; week: number; views: number }[] };
 type FamePeriod = 'r7' | 'week' | 'views';
 const FAME_PERIOD: { k: FamePeriod; label: string }[] = [
@@ -408,7 +408,7 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
   const tent = typeof talk === 'number' ? tents[talk] : null;
   const isDesk = talk === 'desk';
   const line = isDesk ? deskMsg ?? DESK_HELLO : tent ? (step === 'hello' ? LOOK[tent.label]?.line ?? '어서 오세요!' : LINE2) : '';
-  const talker = isDesk ? { label: '안내 데스크', color: '#3a457f' } : tent ? { label: `${tent.label} 천막지기`, color: tent.color } : null;
+  const talker = isDesk ? { label: '안내 데스크', color: '#3a457f' } : tent ? { label: `${tent.label} 부스 안내원`, color: tent.color } : null;
   const [typed, setTyped] = useState(0);
   useEffect(() => {
     setTyped(0);
@@ -535,14 +535,14 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
   return (
     <section
       ref={stage}
-      aria-label="3D 광장 — 업무별 천막에서 도구 찾기"
+      aria-label="3D 광장 — 업무별 부스에서 도구 찾기"
       className="relative w-full overflow-hidden bg-[#0d1830] select-none"
       style={{ height: full ? '100vh' : h ?? '80vh' }}
     >
       <style>{HOLO_CSS}</style>
       <h1 className="sr-only">3D 광장</h1>
       <p className="sr-only">
-        전북교육청 청사 앞 잔디마당에 업무 분류별 천막이 있습니다. 왼쪽 위 「천막 바로 가기」에서 업무를 고르면 천막지기가 그 업무의 도구를 보여 줍니다.
+        전북교육청 청사 앞 광장에 업무 분류별 부스가 있습니다. 왼쪽 위 「부스 바로 가기」에서 업무를 고르면 부스 안내원이 그 업무의 도구를 보여 줍니다.
       </p>
       <div ref={host} className="absolute inset-0" />
 
@@ -551,17 +551,17 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
         <div className="absolute inset-0 grid place-items-center bg-[#0d1830] text-white">
           <div className="text-center">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-white/20 border-t-[#4fd1ff]" />
-            <p className="nr-title mt-4 text-[22px]">광장에 천막을 세우는 중…</p>
+            <p className="nr-title mt-4 text-[22px]">광장에 부스를 세우는 중…</p>
           </div>
         </div>
       )}
 
-      {/* 왼쪽 위: 안내 + 천막 바로 가기 */}
+      {/* 왼쪽 위: 안내 + 부스 바로 가기 */}
       <div className={`absolute left-3 top-3 sm:left-4 sm:top-4 z-10 w-[min(300px,calc(100%-196px))] space-y-2 transition-opacity ${talk !== null ? 'pointer-events-none opacity-0' : ''}`} aria-hidden={talk !== null}>
         <div className={`rounded-2xl ${glass} px-4 py-3`}>
           <div className="flex items-center gap-2">
             <span className="nr-title whitespace-nowrap text-[18px] sm:text-[20px] leading-none">{world === 'in' ? '청사 로비' : '3D 광장'}</span>
-            <span className="ml-auto text-[12px] tabular-nums text-white/70" title="들른 천막">
+            <span className="ml-auto text-[12px] tabular-nums text-white/70" title="들른 부스">
               <Footprints className="mr-1 inline w-3.5 h-3.5 align-[-2px]" aria-hidden="true" />
               {visited.size}/{tents.length}
             </span>
@@ -648,7 +648,7 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
                   <li>· 들어온 문으로 나가면 광장이에요</li>
                 </>
               ) : (
-                <li>업무별 천막의 천막지기에게 말을 걸어 보세요.</li>
+                <li>업무별 부스 안내원에게 말을 걸어 보세요.</li>
               )}
               {touch ? (
                 <>
@@ -711,7 +711,21 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[14px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
                 >
                   <Home className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
-                  <span className="truncate">천막 마당(광장 가운데)</span>
+                  <span className="truncate">부스 마당(광장 가운데)</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    eng.current?.goJJ();
+                    if (touch) setListOpen(false);
+                  }}
+                  disabled={world === 'in'}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[14px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
+                >
+                  <School className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
+                  <span className="truncate">전주교육지원청(진북동)</span>
                 </button>
               </li>
               {tents.map((t, i) => (
@@ -787,7 +801,7 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
             ) : (
               <span className="h-3 w-3 rounded-full" style={{ background: near === 'desk' ? '#3a457f' : tents[near].color }} aria-hidden="true" />
             )}
-            {near === 'fame' ? '명예의 전당 보기' : near === 'chief' ? '천호성 교육감에게 인사하기' : near === 'desk' ? '안내 데스크에 말 걸기' : `${tents[near].label} 천막지기에게 말 걸기`}
+            {near === 'fame' ? '명예의 전당 보기' : near === 'chief' ? '천호성 교육감에게 인사하기' : near === 'desk' ? '안내 데스크에 말 걸기' : `${tents[near].label} 부스 안내원에게 말 걸기`}
             {!touch && <Kbd dark>Space</Kbd>}
           </button>
         </div>
