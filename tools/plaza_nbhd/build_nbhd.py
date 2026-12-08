@@ -5,7 +5,6 @@
   873 주차 진입 건물(흰 화강석, 빨간 P)
   700 미르피아 여성병원(베이지 석재 8층, 노란 사암 돌출부, 흰 석재 계단실+파란 유리 띠, 자주색 현관, 1층 필로티, 동쪽 짙은 발코니)
   111 회색 5층(파란 창틀, 옆면 발코니, 모서리 유리, 1층 초록 차양)
-만든 뒤 용량 줄이기(필수): npx @gltf-transform/cli meshopt 입력.glb src/plaza/출력.glb --level medium
 """
 import bpy, bmesh, math, sys, json
 
@@ -448,7 +447,7 @@ for name, obs in by.items():
     for o in obs: o.select_set(True)
     bpy.context.view_layer.objects.active = obs[0]
     if len(obs) > 1: bpy.ops.object.join()
-bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_yup=True)
+bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_yup=True, export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=7, export_draco_position_quantization=14, export_draco_texcoord_quantization=12)
 # 간판 자리(엔진이 글자 판으로 붙임)
 a, ux, uy, nx, ny, L = (SIGN_700[k] for k in ('a', 'ux', 'uy', 'nx', 'ny', 'L'))
 def at(t, o): return [round(a[0] + ux * t + nx * o, 2), round(a[1] + uy * t + ny * o, 2)]
@@ -530,5 +529,10 @@ E_hqn = (0, QA2, QB2, Lr, uxr, uyr, nr[0], nr[1], 0)
 for k, (txt, col) in enumerate([('3년 연속', '#ffd42a'), ('최우수', '#ffffff'), ('교육청', '#ffffff'), ('선정', '#ffffff')]):
     z1 = 32.5 - k * 4.4
     signs.append(sg(E_hqn, Lr * 0.03, Lr * 0.19, z1 - 4.4, z1, 0.75, t=txt, bg='#1f4fb0', fg=col, font=900))
+# 글씨는 도교육청 현수막만 남기고, 상가·업체 간판은 글씨 없이 바탕 판만(상호·전화번호를 넣지 않음)
+PUBLIC_T = ('3년 연속 최우수교육청 선정', '3년 연속', '최우수', '교육청', '선정')
+for sg_ in signs:
+    if sg_['t'] not in PUBLIC_T: sg_['t'] = ''
+signs = [sg_ for sg_ in signs if sg_['t'] or sg_['bg']]
 json.dump({'ids': [830, 873, 700, 111, 110, 106, 121, 119, 115, 95, 827, 105], 'signs': signs}, open(OUT.replace('.glb', '.json'), 'w'), ensure_ascii=False)
 print('OK', OUT, sum(len(o.data.polygons) for o in bpy.context.scene.objects))

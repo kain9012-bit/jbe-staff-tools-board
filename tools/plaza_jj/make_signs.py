@@ -58,11 +58,14 @@ on_edge('skt', (-70, -137), [
 on_edge('skt', (-90, -118), [
     {'s': (0.1, 0.9, 4.6, 7.0), 't': 'SKT 동방통신 진북대리점', 'bg': '#ffffff', 'fg': '#1f3a8a', 'font': 900},
 ], out=0.2)
-# 우성아파트 동 번호(옆 벽 위쪽 큰 숫자 — OSM 이름 108동·109동)
-for bi, num in ((11, '108'), (25, '109')):
-    OWN['apt' + num] = D['b'][bi][1]
-    for pt in ((0, 40), (-200, 40)):
-        on_edge('apt' + num, pt, [{'s': (0.25, 0.75, 46.0, 52.0), 't': num, 'bg': '', 'fg': '#5a6b7c', 'font': 900}], out=0.1)
+# 글씨는 공공기관(지원청·교육문화관 등)만 남기고, 상가·업체 간판은 글씨 없이 바탕 판만
+PUBLIC_T = ('전북특별자치도전주교육지원청', '실력과 바른 인성을 키우는 전주교육', '3년 연속 최우수교육청 선정', '공 연 장')
+for sg_ in signs:
+    if sg_['t'] in PUBLIC_T: sg_['pub'] = True
+    else: sg_['t'] = ''
+signs = [sg_ for sg_ in signs if sg_['t'] or sg_['bg']]
+# 아파트 동 번호(build_apts.py 가 만든 것)
+signs += json.load(open('/tmp/jj/jjapt_raw_signs.json'))
 D['signs'] = signs
 # 지원청 진입로 문주(태진로에서 들어가는 길) + 파란 지붕 주차 차양
 D.pop('gate', None)  # 대문 없음(로드뷰의 것은 인도 옆 현수막 게시대)

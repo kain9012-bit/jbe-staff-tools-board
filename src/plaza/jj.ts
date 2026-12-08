@@ -8,9 +8,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import jjUrl from './jj.glb?url';
+import aptUrl from './jjapt.glb?url';
 import data from './jj.json';
-import { flatGeo, ribbonGeo, windowTex } from './surround';
-import { plantTrees, worldGrain, grassTex, textTex, gltfLoader } from './look';
+import { flatGeo, ribbonGeo } from './surround';
+import { plantTrees, worldGrain, grassTex, textTex, gltfLoader, litWindowsTex } from './look';
 
 /** 도교육청 원점 기준 지원청 부지 중심(m) */
 export const JJ_OFF: [number, number] = [3092.5, 2871.1];
@@ -93,44 +94,55 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
   const blds = D.b.map(([h, p]) => ({ h, p: p as P2[] }));
   const nightMats: THREE.MeshStandardMaterial[] = [];
   const signMats: THREE.MeshStandardMaterial[] = [];
+  const aptGlass: THREE.MeshStandardMaterial[] = [];
+  // 둘레 건물은 도교육청 둘레와 같은 방식으로 surround.ts 가 그림(VWorld 외곽선, gen_vw.py). 여기 목록은 부딪힘·나무 자리용
+  // 아파트(우성 등)는 블렌더 모델 jjapt.glb
   {
-    const P: number[] = [], U: number[] = [], C: number[] = [];
-    const wallC = new THREE.Color(), roofC = new THREE.Color();
-    const WALLS = ['#e8e4da', '#d9d2c3', '#c9cfd6', '#e2d6c4', '#d6d9dc', '#c7b8a2'];
-    blds.forEach(({ h, p }, n) => {
-      wallC.set(WALLS[n % WALLS.length]);
-      roofC.set('#9aa0a6');
-      let run = 0;
-      for (let i = 0; i < p.length; i++) {
-        const a = p[i], b = p[(i + 1) % p.length];
-        const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        if (L < 0.05) continue;
-        const u0 = run / 3.4, u1 = (run + L) / 3.4, v1 = h / 3.2;
-        run += L;
-        P.push(a[0], 0, -a[1], b[0], 0, -b[1], b[0], h, -b[1], a[0], 0, -a[1], b[0], h, -b[1], a[0], h, -a[1]);
-        U.push(u0, 0, u1, 0, u1, v1, u0, 0, u1, v1, u0, v1);
-        for (let k = 0; k < 6; k++) C.push(wallC.r, wallC.g, wallC.b);
-      }
-      const tris = THREE.ShapeUtils.triangulateShape(p.map(([x, y]) => new THREE.Vector2(x, y)), []);
-      for (const t of tris)
-        for (const k of t) {
-          P.push(p[k][0], h, -p[k][1]);
-          U.push(0.005, 0.005);
-          C.push(roofC.r, roofC.g, roofC.b);
-        }
+    const pane = (() => {
+      // 발코니 창 한 칸: 유리 + 흰 창틀(세로 3분할 + 가로 띠)
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g2 = c.getContext('2d')!;
+      const gr = g2.createLinearGradient(0, 0, 0, 128);
+      gr.addColorStop(0, '#8fa6b8');
+      gr.addColorStop(1, '#5f7688');
+      g2.fillStyle = gr;
+      g2.fillRect(0, 0, 128, 128);
+      g2.fillStyle = 'rgba(255,255,255,.18)';
+      g2.fillRect(0, 0, 128, 40);
+      g2.fillStyle = '#f2f2ee';
+      g2.fillRect(0, 0, 128, 7);
+      g2.fillRect(0, 121, 128, 7);
+      for (const x of [0, 42, 85, 124]) g2.fillRect(x, 0, 5, 128);
+      g2.fillRect(0, 44, 128, 4);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      return t;
+    })();
+    gltfLoader().load(aptUrl, (gl) => {
+      gl.scene.traverse((o) => {
+        const m0 = o as THREE.Mesh;
+        if (!m0.isMesh) return;
+        m0.castShadow = m0.receiveShadow = opt.shadows;
+        const m = m0.material as THREE.MeshStandardMaterial;
+        m.side = THREE.DoubleSide;
+        if (m.name === 'AGlass' || m.name === 'AGlassS') {
+          m.map = pane;
+          m.color.set('#ffffff');
+          m.roughness = 0.12;
+          m.metalness = 0.3;
+          m.envMapIntensity = 1.2;
+          m.emissiveMap = litWindowsTex(m.name === 'AGlass' ? 21 : 23, 0.5);
+          m.emissive = new THREE.Color('#ffffff');
+          m.emissiveIntensity = 0;
+          aptGlass.push(m);
+        } else m.envMapIntensity = 0.7;
+        m.needsUpdate = true;
+      });
+      g.add(gl.scene);
     });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-    geo.computeVertexNormals();
-    const map = windowTex(false), emi = windowTex(true), rm = windowTex(false, true);
-    [map, emi, rm].forEach((t) => t.repeat.set(0.25, 0.25));
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughnessMap: rm, metalnessMap: rm, roughness: 1, metalness: 1, envMapIntensity: 1.1, emissiveMap: emi, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0, side: THREE.DoubleSide });
-    nightMats.push(mat);
-    const m = new THREE.Mesh(geo, mat);
-    m.castShadow = m.receiveShadow = opt.shadows;
-    g.add(m);
   }
   // 빠른 찾기: 건물·도로
   const allPolys = [...blds.map((b) => b.p), ...OWN];
@@ -290,6 +302,7 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
       for (const m of nightMats) m.emissiveIntensity = dark * 0.7;
       for (const m of glassMats) m.emissiveIntensity = dark * 0.9;
       for (const m of signMats) m.emissiveIntensity = dark * 0.55;
+      for (const m of aptGlass) m.emissiveIntensity = dark * 0.85;
     },
   };
 }
