@@ -71,9 +71,15 @@ export function makeSchools(scene: THREE.Scene, opt: { shadows: boolean; low: bo
   };
   const keyAt = (x: number, y: number) => `${Math.floor(x / T)}_${Math.floor(y / T)}`;
   const R2 = IDX.R * IDX.R;
+  /** (x, y) 둘레 r m 안의 칸을 다 불러왔나 */
+  const ready = (x: number, y: number, r = 220) => {
+    for (const key of HAS) if (tileDist(key, x, y) <= r && typeof loaded.get(key) !== 'object') return false;
+    return true;
+  };
   return {
     list: IDX.s,
     update,
+    ready,
     /** 학교 둘레(걸어 다닐 수 있는 곳)인가 */
     near: (x: number, y: number) => IDX.s.some((s) => (s.x - x) ** 2 + (s.y - y) ** 2 < R2),
     /** 건물·물 속인가(그 칸을 아직 불러오지 않았으면 막음) */

@@ -29,11 +29,17 @@ nodes, ways, rels = pickle.load(open('osm.pkl', 'rb'))
 B = pickle.load(open('vw.pkl', 'rb'))
 
 # 이미 그려 둔 동네(겹치지 않게 뺌)
-EXCL = [box(-1005, -1005, 1005, 1005), box(2700, 2475, 3490, 3275)]
-EX = unary_union(EXCL)
+#  - 도교육청 둘레: 건물은 본관에서 반지름 1,000m, 길은 1,200m, 나무는 700m까지 있음
+#  - 지원청 둘레: VWorld 건물 사각 범위
+JJBOX = box(2705, 2485, 3480, 3258)
+EX = unary_union([Point(0, 0).buffer(1000, 64), JJBOX])
+EX_ROAD = unary_union([Point(0, 0).buffer(1200, 64), JJBOX])
+EX_TREE = unary_union([Point(0, 0).buffer(700, 64), JJBOX])
 COV = unary_union([Point(c).buffer(R, 24) for c in C])
 COVX = COV.difference(EX)
-def in_ex(x, y): return EX.contains(Point(x, y))
+COVR = COV.difference(EX_ROAD)
+def in_ex(x, y): return math.hypot(x, y) < 1000 or JJBOX.contains(Point(x, y))
+def in_ex_tree(x, y): return math.hypot(x, y) < 700 or JJBOX.contains(Point(x, y))
 
 # ── 학교 부지 ──
 def obb(p):
@@ -293,7 +299,7 @@ for ids, site in SITES:
             q = inner.exterior.interpolate(d); d += rng.uniform(8, 12)
             if pgp and pgp.contains(q): continue
             if any(Bpoly[k].distance(q) < 4 for k in ks): continue
-            if in_ex(q.x, q.y): continue
+            if in_ex_tree(q.x, q.y): continue
             tiles[tk]['t'] += [round(q.x, 1), round(q.y, 1)]; n += 1
     # 바로 가기 자리: 운동장 가운데 → 가장 큰 학교 건물을 봄
     main = max(ks, key=lambda k: Bpoly[k].area) if ks else None
@@ -363,8 +369,8 @@ for w, (nd, t) in ways.items():
     pts = [P(*nodes[n][:2]) for n in nd if n in nodes]
     if len(pts) < 2: continue
     ls = LineString(pts)
-    if not ls.intersects(COVX): continue
-    for part in lines_of(ls.intersection(COVX)):
+    if not ls.intersects(COVR): continue
+    for part in lines_of(ls.intersection(COVR)):
         if part.length < 3: continue
         mx, my = part.interpolate(0.5, normalized=True).coords[0]
         # 칸 경계로 자르기
@@ -424,7 +430,7 @@ for part, w in street:
         dx, dy = b.x - a.x, b.y - a.y; l = math.hypot(dx, dy) or 1
         for sd in (-1, 1):
             x, y = a.x - dy / l * sd * (w / 2 + 1.8), a.y + dx / l * sd * (w / 2 + 1.8)
-            if not COVX.contains(Point(x, y)) or near_bld(x, y, 2.5): continue
+            if not COV.contains(Point(x, y)) or in_ex_tree(x, y) or near_bld(x, y, 2.5): continue
             tiles[tkey(x, y)]['t'] += [round(x, 1), round(y, 1)]; nt += 1
         d += random.uniform(9, 13)
 for k, pp in parks:

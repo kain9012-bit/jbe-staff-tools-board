@@ -1841,7 +1841,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     doorHit.push(hb);
   }
   const fadeEl = document.createElement('div');
-  Object.assign(fadeEl.style, { position: 'absolute', inset: '0', background: '#05070d', opacity: '0', transition: 'opacity .35s', pointerEvents: 'none', zIndex: '5' });
+  Object.assign(fadeEl.style, { position: 'absolute', inset: '0', background: '#05070d', opacity: '0', transition: 'opacity .35s', pointerEvents: 'none', zIndex: '5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#cfe6ff', fontSize: '15px', fontWeight: '700' });
   host.appendChild(fadeEl);
   let fading = false;
   let tvSound = false;
@@ -1964,13 +1964,35 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       cam.t = 1;
     });
   }
+  let schWait = false;
   /** 학교 운동장(또는 부지 안)으로 이동 — 건물을 바라봄 */
   function goSchool(i: number) {
     const s = SCH.list.find((o) => o.i === i);
-    if (!s || world === 'in') return;
+    if (!s || world === 'in' || fading || schWait) return;
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
+    // 학교 둘레 칸을 먼저 다 불러온 뒤 옮김(빈 땅이 잠깐 보이지 않게)
+    SCH.update(s.sp[0], s.sp[1]);
+    if (!SCH.ready(s.sp[0], s.sp[1])) {
+      schWait = true;
+      keys.clear();
+      P.target = null;
+      fadeEl.textContent = s.n + ' 둘레를 불러오는 중…';
+      fadeEl.style.opacity = '1';
+      const t0 = performance.now();
+      const poll = () => {
+        SCH.update(s.sp[0], s.sp[1]);
+        if (SCH.ready(s.sp[0], s.sp[1]) || performance.now() - t0 > 12000) {
+          schWait = false;
+          fadeEl.textContent = '';
+          goSchool(i);
+        } else window.setTimeout(poll, 150);
+      };
+      window.setTimeout(poll, 150);
+      return;
+    }
     fadeSwap(() => {
+      fadeEl.textContent = '';
       SCH.update(s.sp[0], s.sp[1]);
       P.pos.copy(W(s.sp[0], s.sp[1]));
       P.target = null;
