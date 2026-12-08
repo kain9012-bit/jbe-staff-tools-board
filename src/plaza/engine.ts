@@ -267,7 +267,8 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   scene.add(moon);
 
   /* 땅 */
-  const ground = new T.Mesh(new T.PlaneGeometry(2400, 2400), grassMaterial(6));
+  // 바닥: 잔디 없이 도시 바닥(포장·흙 빛). 청사 부지는 아래에서 판석 포장을 따로 깜
+  const ground = new T.Mesh(new T.PlaneGeometry(2400, 2400), grassMaterial(6, { x: 0, z: 0, r: -40 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -323,6 +324,17 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   });
   const PV = paverTex();
   const pave = new T.MeshStandardMaterial({ map: PV.map, normalMap: PV.normal, normalScale: new T.Vector2(0.8, 0.8), roughness: 0.82, envMapIntensity: 0.7 });
+  // 청사 부지 판석 포장(본관·별관·부스 마당을 아우르는 원) — 주차장·광장 판보다 아래
+  {
+    const geo = new T.CircleGeometry(82, 96);
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / 6, pos.getY(i) / 6);
+    const m = new T.Mesh(geo, pave);
+    m.rotation.x = -Math.PI / 2;
+    m.position.copy(W(14, -40, 0.02));
+    m.receiveShadow = true;
+    scene.add(m);
+  }
   flat(SITE.plaza, pave, 0.04, 6);
   flat(SITE.parking, worldGrain(new T.MeshStandardMaterial({ map: parkTex, roughness: 0.9 }), { scale: 5, amount: 0.7 }), 0.03, 10);
   // 둥근 부스 마당: 부스가 서는 고리길 + 가운데 원
@@ -1247,9 +1259,10 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     moon.position.copy(SC).add(V(Math.sin(2.4) * 0.7, 0.55, -Math.cos(2.4) * 0.7).normalize().multiplyScalar(1300));
     const dark = sstep(4, -4, elD);
     if (post) {
-      post.bloom.threshold = 0.92 - 0.3 * dark;
-      post.bloom.strength = 0.16 + 0.7 * dark;
-      post.bloom.radius = 0.45 + 0.2 * dark;
+      // 번짐은 전구·가로등처럼 정말 밝은 점에만(부스 벽·얼굴은 번지지 않게)
+      post.bloom.threshold = 0.95 - 0.07 * dark;
+      post.bloom.strength = 0.12 + 0.28 * dark;
+      post.bloom.radius = 0.35 + 0.1 * dark;
       post.U.warm.value.set(0.016, 0.006, -0.014).multiplyScalar(1 - dark * 0.7);
       post.U.cool.value.set(-0.006, 0.0, 0.016);
       post.U.sat.value = 1.07 - 0.08 * dark;
@@ -1265,9 +1278,10 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       }
     HQ.LIT.value = lr;
     for (const [m, k] of NIGHT_MATS) m.emissiveIntensity = dark * k;
-    for (const m of tentGlow) m.emissiveIntensity = dark * (m.userData.glowK ?? 0.5);
+    // 부스 천: 안쪽 불빛이 은은하게 비치는 정도(사실풍 재질은 툰보다 훨씬 밝게 보여 크게 낮춤)
+    for (const m of tentGlow) m.emissiveIntensity = dark * (m.userData.glowK ?? 0.5) * 0.28;
     lastDarkK = dark;
-    for (const m of charMats) m.emissiveIntensity = dark * 0.32;
+    for (const m of charMats) m.emissiveIntensity = dark * (post ? 0.18 : 0.32);
     // 교육감 얼굴(사진 결): 밤에는 제 빛을 조금 낮춤
     chief?.c.root.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined;
@@ -1662,7 +1676,8 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
         return;
       }
     }
-    const hg = ray.intersectObject(world === 'in' && lobby ? lobby.floor : ground, false)[0];
+    const jg = JJ.ground();
+    const hg = (world === 'in' && lobby ? ray.intersectObject(lobby.floor, false) : ray.intersectObjects(jg ? [ground, jg] : [ground], false))[0];
     if (hg) {
       const tgt = goTo(hg.point.clone().setY(0));
       P.goTalk = -1;

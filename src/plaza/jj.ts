@@ -11,7 +11,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import jjUrl from './jj.glb?url';
 import data from './jj.json';
 import { flatGeo, ribbonGeo, windowTex } from './surround';
-import { plantTrees, worldGrain, grassTex } from './look';
+import { plantTrees, worldGrain, grassTex, textTex } from './look';
 
 /** 도교육청 원점 기준 지원청 부지 중심(m) */
 export const JJ_OFF: [number, number] = [3092.5, 2871.1];
@@ -19,14 +19,18 @@ export const JJ_OFF: [number, number] = [3092.5, 2871.1];
 const JJ_R = 240;
 
 type P2 = [number, number];
-const D = data as unknown as { b: [number, number[][]][]; r: [number, number[][]][]; a: [string, number[][]][] };
-/** 지원청 자체 건물(블렌더 모델) 외곽 — 부딪힘용 */
-const OWN: P2[][] = [
-  [[-12.4, -23.3], [-14.9, -8.7], [15.9, -3.6], [18.3, -18.3]],
-  [[20.1, -18.0], [17.6, -2.9], [41.3, 1.1], [43.9, -14.1]],
-  [[-18.5, 15.8], [-17.3, 7.4], [-34.5, 5.0], [-38.8, 35.8], [-21.7, 38.2], [-21.2, 34.4], [-15.3, 35.4], [-14.4, 29.5], [16.2, 34.2], [17.1, 28.0], [12.2, 27.3], [13.3, 21.1]],
-  [[-47.3, -22.7], [-15.1, -17.6], [-14.1, -23.6], [-46.3, -28.7]],
-];
+type Sign = { p0: number[]; p1: number[]; z0: number; z1: number; n: number[]; t: string; bg: string; fg: string; stroke?: string; hl?: string; vert?: boolean; font?: number };
+const D = data as unknown as {
+  b: [number, number[][], string][];
+  r: [number, number[][], string][];
+  a: [string, number[][]][];
+  own: number[][][];
+  signs: Sign[];
+  gate: { x: number; y: number; ang: number; w: number; t: string };
+  carport: { x: number; y: number; ang: number; l: number; w: number }[];
+};
+/** 블렌더 모델 건물 외곽(지원청·영재교육원·전일초·학생교육문화관·상가) — 부딪힘용 */
+const OWN = D.own as P2[][];
 const AREA: Record<string, string> = { site: '#a49e92', school: '#a99c7c', pitch: '#a8905f', residential: '#9a9e8a', commercial: '#a3a097' };
 
 function inPoly(x: number, y: number, poly: number[][]) {
@@ -49,11 +53,13 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
   g.position.set(JJ_OFF[0], 0, -JJ_OFF[1]);
   scene.add(g);
   const tmpC = new THREE.Color();
+  let groundMesh: THREE.Mesh | null = null;
 
   // 바닥(동네 전체 — 보도·마당 빛깔) + 땅 쓰임
   {
     const gm = worldGrain(new THREE.MeshStandardMaterial({ color: '#8e8c84', roughness: 0.95 }), { scale: 5, amount: 0.5, macro: 0.3 });
     const gd = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), gm);
+    groundMesh = gd;
     gd.rotation.x = -Math.PI / 2;
     gd.position.y = -0.02;
     gd.receiveShadow = opt.shadows;
@@ -87,6 +93,7 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
   // 둘레 건물: 높이만큼 세운 상자 + 창 무늬
   const blds = D.b.map(([h, p]) => ({ h, p: p as P2[] }));
   const nightMats: THREE.MeshStandardMaterial[] = [];
+  const signMats: THREE.MeshStandardMaterial[] = [];
   {
     const P: number[] = [], U: number[] = [], C: number[] = [];
     const wallC = new THREE.Color(), roofC = new THREE.Color();
@@ -147,6 +154,55 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
     }
     plantTrees(g, spots, { seed: 83, detail: 1, shadows: opt.shadows, scale: [0.7, 1.1], pineK: 0.1 });
   }
+  // 간판(카카오 로드뷰 2026.02에서 읽은 상호·문구)
+  for (const sg of D.signs) {
+    const w = Math.hypot(sg.p1[0] - sg.p0[0], sg.p1[1] - sg.p0[1]), h = sg.z1 - sg.z0;
+    const tex = textTex(sg.t, sg.bg, sg.fg, sg.font ?? 800, sg.stroke, sg.vert, w / h, sg.hl);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: !sg.bg, alphaTest: sg.bg ? 0 : 0.3, roughness: 0.5, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0, side: THREE.DoubleSide }));
+    signMats.push(m.material as THREE.MeshStandardMaterial);
+    m.position.set((sg.p0[0] + sg.p1[0]) / 2, (sg.z0 + sg.z1) / 2, -(sg.p0[1] + sg.p1[1]) / 2);
+    m.rotation.y = Math.atan2(sg.n[0], -sg.n[1]);
+    g.add(m);
+    if (sg.bg) {
+      // 간판 틀(두께)
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, h + 0.1, 0.12), new THREE.MeshStandardMaterial({ color: '#30343a', roughness: 0.6 }));
+      fr.position.copy(m.position).add(new THREE.Vector3(-sg.n[0] * 0.07, 0, sg.n[1] * 0.07));
+      fr.rotation.y = m.rotation.y;
+      g.add(fr);
+    }
+  }
+  // 지원청 진입로 문주(기둥 둘 + 이름판)
+  {
+    const gt = D.gate, ca = Math.cos(gt.ang), sa = Math.sin(gt.ang);
+    const post = new THREE.MeshStandardMaterial({ color: '#4a4f57', roughness: 0.5, metalness: 0.4 });
+    for (const sd of [-1, 1]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.5, 5.6, 0.5), post);
+      p.position.set(gt.x - sa * sd * gt.w / 2, 2.8, -(gt.y + ca * sd * gt.w / 2));
+      p.castShadow = opt.shadows;
+      g.add(p);
+    }
+    const tex = textTex(gt.t, '#3a3f47', '#ffffff', 900, undefined, false, gt.w / 1.2);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(gt.w + 0.6, 1.2, 0.35), [post, post, post, post, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 })]);
+    board.position.set(gt.x, 5.0, -gt.y);
+    board.rotation.y = Math.PI / 2 + gt.ang;
+    board.castShadow = opt.shadows;
+    g.add(board);
+  }
+  // 파란 지붕 주차 차양
+  for (const c of D.carport) {
+    const roofM = new THREE.MeshStandardMaterial({ color: '#2f6fc0', roughness: 0.4, metalness: 0.3 });
+    const r = new THREE.Mesh(new THREE.BoxGeometry(c.l, 0.15, c.w), roofM);
+    r.position.set(c.x, 3.0, -c.y);
+    r.rotation.y = c.ang;
+    r.castShadow = r.receiveShadow = opt.shadows;
+    g.add(r);
+    for (let k = 0; k <= 4; k++) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.0, 8), new THREE.MeshStandardMaterial({ color: '#c9ced4', metalness: 0.6, roughness: 0.4 }));
+      const t = -c.l / 2 + (c.l * k) / 4;
+      p.position.set(c.x + Math.cos(c.ang) * t, 1.5, -(c.y + Math.sin(c.ang) * t));
+      g.add(p);
+    }
+  }
   // 지원청 건물(블렌더)
   const glassMats: THREE.MeshStandardMaterial[] = [];
   new GLTFLoader().load(jjUrl, (gl) => {
@@ -179,7 +235,19 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
         m.emissive = new THREE.Color('#ffffff');
         m.emissiveIntensity = 0;
         glassMats.push(m);
-      } else if (m.name === 'JSign') {
+      } else if (m.name === 'PSign' || m.name === 'JSign' || m.name === 'VSign') {
+        m0.visible = false; // 글자 간판은 아래 간판 목록이 맡음
+      } else if (m.name === 'GSign' || m.name === 'SSign' || m.name === 'CSign') {
+        const txt = { GSign: '전주교육청영재교육원', SSign: '전주전일초등학교', CSign: '전주학생교육문화관' }[m.name]!;
+        const t = textTex(txt, '', m.name === 'SSign' ? '#2f5f9e' : '#1f4f9c', 900, '#ffffff');
+        t.flipY = false;
+        m.map = t;
+        m.transparent = true;
+        m.alphaTest = 0.3;
+        m.color.set('#ffffff');
+        m.side = THREE.DoubleSide;
+        m.needsUpdate = true;
+      } else if (m.name === 'XSign_unused') {
         const c = document.createElement('canvas');
         c.width = 1024;
         c.height = 160;
@@ -207,19 +275,22 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
     opt.onLoad?.();
   });
 
-  /** 지원청 현관 앞(도교육청 원점 기준 site 좌표) */
-  const spawn: P2 = [JJ_OFF[0] + 21.0, JJ_OFF[1] + 10.0];
+  /** 지원청 정문 앞 주차장(태진로 쪽, 도교육청 원점 기준 site 좌표) */
+  const spawn: P2 = [JJ_OFF[0] - 52.0, JJ_OFF[1] + 20.0];
   return {
     group: g,
     spawn,
     /** 현관을 바라보는 방향(남쪽) */
-    spawnYaw: 0,
+    spawnYaw: Math.PI / 2,
+    /** 바닥 클릭용 판 */
+    ground: () => groundMesh,
     /** site 좌표(도교육청 원점)가 지원청 동네 안인가 */
     near: (x: number, y: number) => Math.hypot(x - JJ_OFF[0], y - JJ_OFF[1]) < JJ_R,
     inBuilding: (x: number, y: number, pad = 0) => inBuilding(x - JJ_OFF[0], y - JJ_OFF[1], pad),
     setDark(dark: number) {
       for (const m of nightMats) m.emissiveIntensity = dark * 0.7;
       for (const m of glassMats) m.emissiveIntensity = dark * 0.9;
+      for (const m of signMats) m.emissiveIntensity = dark * 0.55;
     },
   };
 }

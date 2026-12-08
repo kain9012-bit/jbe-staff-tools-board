@@ -312,17 +312,21 @@ export function worldGrain(mat: THREE.Material, o: { detail?: THREE.Texture; sca
 }
 
 /** 잔디 바닥 재질(반복 텍스처 + 큰 얼룩) */
-export function grassMaterial(repeatM = 7) {
+/**
+ * 잔디 바닥 재질. green: 잔디를 깔 둥근 구역(세계 좌표 x, z, 반지름 m) — 그 밖은 도시 바닥(포장·흙 빛)
+ */
+export function grassMaterial(repeatM = 7, green?: { x: number; z: number; r: number }) {
   const t = grassTex();
   const map = t.map.clone(), nm = t.normal.clone();
   map.needsUpdate = nm.needsUpdate = true;
   const m = new THREE.MeshStandardMaterial({ map, normalMap: nm, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95, metalness: 0, envMapIntensity: 0.6 });
   // 세계 좌표 UV(어느 판이든 같은 크기)
-  const macro = macroTex();
+  const macro = macroTex(), grain = grainTex();
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uMacro = { value: macro };
+    sh.uniforms.uGrain2 = { value: grain };
     sh.vertexShader = 'varying vec3 vWPg;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWPg = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D uMacro; varying vec3 vWPg;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform sampler2D uMacro; uniform sampler2D uGrain2; varying vec3 vWPg;\n' + sh.fragmentShader
       .replace(
         '#include <map_fragment>',
         `{
@@ -334,6 +338,13 @@ export function grassMaterial(repeatM = 7) {
           vec4 tc = mix(a, b, smoothstep(0.3, 0.7, mc.y));
           tc.rgb *= 0.86 + mc.x * 0.3;
           tc.rgb = mix(tc.rgb, tc.rgb * vec3(1.12, 1.05, 0.72), smoothstep(0.55, 0.85, mc.x) * 0.55); // 마른 잔디 얼룩
+          ${green ? `{
+            // 잔디 구역 밖: 도시 바닥(포장·흙 빛 + 결)
+            float gk = smoothstep(${green.r.toFixed(1)}, ${(green.r + 18).toFixed(1)}, distance(vWPg.xz, vec2(${green.x.toFixed(1)}, ${green.z.toFixed(1)})));
+            float gr = texture2D(uGrain2, vWPg.xz / 5.0).r;
+            vec3 urban = vec3(0.33, 0.32, 0.285) * (0.82 + mc.x * 0.32) * (0.75 + gr * 0.35);
+            tc.rgb = mix(tc.rgb, urban, gk);
+          }` : ''}
           diffuseColor *= tc;
         }`,
       )
@@ -820,3 +831,54 @@ export function makePost(renderer: THREE.WebGLRenderer) {
     },
   };
 }
+
+/* ───────── 글자 간판 ───────── */
+export /** 글자 간판 텍스처: bg 없으면 투명 바탕 글자(외곽선 선택), vert 면 세로쓰기 */
+function textTex(t: string, bg: string, fg: string, weight = 800, stroke?: string, vert = false, aspect = 6, hl?: string) {
+  const H0 = 160, W0 = Math.max(64, Math.min(2048, Math.round(H0 * aspect)));
+  const c = document.createElement('canvas');
+  c.width = vert ? H0 : W0;
+  c.height = vert ? Math.max(64, Math.min(2048, Math.round(H0 / Math.max(aspect, 0.05)))) : H0;
+  const g2 = c.getContext('2d')!;
+  if (bg) {
+    g2.fillStyle = bg;
+    g2.fillRect(0, 0, c.width, c.height);
+  }
+  g2.fillStyle = fg;
+  g2.textAlign = 'center';
+  g2.textBaseline = 'middle';
+  const FAM = "'Plaza SUIT', 'SUIT Variable', 'Noto Sans CJK KR', sans-serif";
+  if (vert) {
+    const chars = [...t];
+    const fs = Math.min(c.width * 0.72, (c.height * 0.9) / chars.length);
+    g2.font = `${weight} ${fs}px ${FAM}`;
+    chars.forEach((ch, i) => g2.fillText(ch, c.width / 2, c.height * 0.05 + fs * (i + 0.55)));
+  } else {
+    let fs = c.height * 0.62;
+    g2.font = `${weight} ${fs}px ${FAM}`;
+    while (g2.measureText(t).width > c.width * 0.92 && fs > 10) g2.font = `${weight} ${(fs -= 2)}px ${FAM}`;
+    if (hl) {
+      // 앞 숫자 강조(예: '3년 연속')
+      const sp = t.indexOf(' ', t.indexOf(' ') + 1);
+      const a2 = t.slice(0, sp), b2 = t.slice(sp);
+      const wa = g2.measureText(a2).width, wb = g2.measureText(b2).width, x0 = (c.width - wa - wb) / 2;
+      g2.textAlign = 'left';
+      g2.fillStyle = hl;
+      g2.fillText(a2, x0, c.height / 2 + 4);
+      g2.fillStyle = fg;
+      g2.fillText(b2, x0 + wa, c.height / 2 + 4);
+    } else {
+      if (stroke) {
+        g2.lineWidth = fs * 0.12;
+        g2.strokeStyle = stroke;
+        g2.strokeText(t, c.width / 2, c.height / 2 + 4);
+      }
+      g2.fillText(t, c.width / 2, c.height / 2 + 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
