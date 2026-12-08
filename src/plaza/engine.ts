@@ -1241,6 +1241,11 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       envKey = ek;
       scene.environment = ENV.update(C3('#0b0e14', '#66734f', day));
     }
+    scene.fog.color.copy(hor);
+    starM.opacity = sstep(-2, -10, elD) * 0.9;
+    moonM.opacity = sstep(-2, -10, elD);
+    moon.position.copy(SC).add(V(Math.sin(2.4) * 0.7, 0.55, -Math.cos(2.4) * 0.7).normalize().multiplyScalar(1300));
+    const dark = sstep(4, -4, elD);
     if (post) {
       post.bloom.threshold = 0.92 - 0.3 * dark;
       post.bloom.strength = 0.16 + 0.7 * dark;
@@ -1251,11 +1256,6 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       post.U.con.value = 0.16;
       bloomBase = post.bloom.strength;
     }
-    scene.fog.color.copy(hor);
-    starM.opacity = sstep(-2, -10, elD) * 0.9;
-    moonM.opacity = sstep(-2, -10, elD);
-    moon.position.copy(SC).add(V(Math.sin(2.4) * 0.7, 0.55, -Math.cos(2.4) * 0.7).normalize().multiplyScalar(1300));
-    const dark = sstep(4, -4, elD);
     const LH = [[0, 0.45], [2, 0.25], [5, 0.15], [6, 0.3], [7, 0.5], [17, 1], [21, 1], [23, 0.6], [24, 0.45]];
     let lr = 1;
     for (let i = 0; i < LH.length - 1; i++)
