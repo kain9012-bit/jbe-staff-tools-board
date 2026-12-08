@@ -3,6 +3,13 @@ import { flushSync } from 'react-dom';
 import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Building2, ChevronDown, Search, ExternalLink, Footprints, LayoutGrid, Maximize2, Minimize2, Moon, Sun, Clock3, X, Pencil, Shuffle, Users, Check, Home, Trophy, School } from 'lucide-react';
 import { allTools, splitAuthor, type Model } from '../lib/stats';
 import schIdx from '../plaza/schools.json';
+
+/** 학교 바로 가기 맨 위 기관 */
+const OFFICES = [
+  { id: 'hq', label: '전북특별자치도교육청', keys: ['도교육청', '교육청', '본청', '부스마당'] },
+  { id: 'jj', label: '전주교육지원청(진북동)', keys: ['지원청', '전주교육지원청', '진북동'] },
+] as const;
+const SCH_ALL = (schIdx as unknown as { s: unknown[] }).s.length;
 import { KEYWORD_CHIPS, chipFields, chipMatcher } from '../lib/keywords';
 import { summaryOf, summaryText, type ToolSummary } from '../lib/summaries';
 import { matcher } from '../lib/search';
@@ -248,6 +255,12 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
   const [from, setFrom] = useState<Rect | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [schQ, setSchQ] = useState('');
+  const [schOpen, setSchOpen] = useState(false);
+  const offList = useMemo(() => {
+    const q = schQ.replace(/\s/g, '');
+    return OFFICES.filter((o) => !q || o.label.includes(q) || o.keys.some((k) => k.includes(q)));
+  }, [schQ]);
+  const offHit = schQ.trim() !== '' && offList.length > 0;
   const schList = useMemo(() => {
     const q = schQ.replace(/\s/g, '');
     const all = (schIdx as unknown as { s: { i: number; n: string; s: string; k: string }[] }).s;
@@ -683,11 +696,14 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
         <div className={`rounded-2xl ${glass}`}>
           <button
             type="button"
-            onClick={() => setListOpen((v) => !v)}
+            onClick={() => {
+              setListOpen((v) => !v);
+              setSchOpen(false);
+            }}
             aria-expanded={listOpen}
             className="flex w-full items-center gap-2 px-4 py-2.5 text-[14px] font-bold"
           >
-            바로 가기
+            부스 바로 가기
             <ChevronDown className={`ml-auto w-4 h-4 transition ${listOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
           {listOpen && (
@@ -707,34 +723,6 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
                   {world === 'in' && <span className="ml-auto text-[11px] text-[#9be6ff]">여기</span>}
                 </button>
               </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => {
-                    eng.current?.goHome();
-                    if (touch) setListOpen(false);
-                  }}
-                  disabled={world === 'in'}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[14px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
-                >
-                  <Home className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
-                  <span className="truncate">부스 마당(광장 가운데)</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => {
-                    eng.current?.goJJ();
-                    if (touch) setListOpen(false);
-                  }}
-                  disabled={world === 'in'}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[14px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
-                >
-                  <School className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
-                  <span className="truncate">전주교육지원청(진북동)</span>
-                </button>
-              </li>
               {tents.map((t, i) => (
                 <li key={t.label}>
                   <button
@@ -751,37 +739,74 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
                   </button>
                 </li>
               ))}
-              <li className="mt-1.5 border-t border-white/15 px-2 pt-2">
-                <div className="mb-1 flex items-center gap-2 text-[13px] font-bold">
-                  <School className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
-                  전주 학교 {(schIdx as unknown as { s: unknown[] }).s.length}곳
-                </div>
-                <input
-                  value={schQ}
-                  onChange={(e) => setSchQ(e.target.value)}
-                  placeholder="학교 이름 (예: 전주고, 인후초)"
-                  aria-label="학교 이름으로 찾기"
-                  className="w-full rounded-md bg-white/10 px-2 py-1 text-[13px] outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-[#9be6ff]"
-                />
-              </li>
-              {schList.map((o) => (
-                <li key={'sch' + o.i}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      eng.current?.goSchool(o.i);
-                      if (touch) setListOpen(false);
-                    }}
-                    disabled={world === 'in'}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
-                  >
-                    <span className="w-7 shrink-0 text-center text-[11px] text-[#9be6ff]">{o.k}</span>
-                    <span className="truncate">{o.n}</span>
-                  </button>
-                </li>
-              ))}
-              {!schList.length && <li className="px-2 py-1 text-[12px] text-white/60">찾는 학교가 없습니다.</li>}
             </ul>
+          )}
+        </div>
+        <div className={`rounded-2xl ${glass}`}>
+          <button
+            type="button"
+            onClick={() => {
+              setSchOpen((v) => !v);
+              setListOpen(false);
+            }}
+            aria-expanded={schOpen}
+            className="flex w-full items-center gap-2 px-4 py-2.5 text-[14px] font-bold"
+          >
+            학교 바로 가기
+            <ChevronDown className={`ml-auto w-4 h-4 transition ${schOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
+          {schOpen && (
+            <div className="px-2 pb-2">
+              <input
+                value={schQ}
+                onChange={(e) => setSchQ(e.target.value)}
+                placeholder="학교·기관 이름 (예: 전주고, 인후초)"
+                aria-label="학교·기관 이름으로 찾기"
+                className="mb-1 w-full rounded-md bg-white/10 px-2 py-1.5 text-[13px] outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-[#9be6ff]"
+              />
+              <ul className="max-h-[40vh] overflow-y-auto">
+                {offList.map((o) => (
+                  <li key={o.label}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (o.id === 'hq') eng.current?.goHome();
+                        else eng.current?.goJJ();
+                        if (touch) setSchOpen(false);
+                      }}
+                      disabled={world === 'in'}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[14px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
+                    >
+                      {o.id === 'hq' ? <Home className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" /> : <Building2 className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />}
+                      <span className="truncate">{o.label}</span>
+                    </button>
+                  </li>
+                ))}
+                {(schList.length > 0 || !offHit) && (
+                  <li className="mt-1 border-t border-white/15 px-2 pb-0.5 pt-1.5 text-[12px] text-white/60">
+                    전주 학교 {schList.length === SCH_ALL ? `${SCH_ALL}곳` : `${schList.length}곳 찾음`}
+                  </li>
+                )}
+                {schList.map((o) => (
+                  <li key={'sch' + o.i}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        eng.current?.goSchool(o.i);
+                        if (touch) setSchOpen(false);
+                      }}
+                      disabled={world === 'in'}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
+                    >
+                      <School className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
+                      <span className="truncate">{o.n}</span>
+                      <span className="ml-auto shrink-0 text-[11px] text-white/50">{o.k}</span>
+                    </button>
+                  </li>
+                ))}
+                {!schList.length && !offHit && <li className="px-2 py-1 text-[12px] text-white/60">찾는 학교가 없습니다.</li>}
+              </ul>
+            </div>
           )}
         </div>
       </div>
