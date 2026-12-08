@@ -12,8 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import data from './surround.json';
 import { toon } from './chibi';
-import { plantTrees, worldGrain, waveNormal, grassTex, textTex, addSigns, litWindowsTex, type SignSpec } from './look';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { plantTrees, worldGrain, waveNormal, grassTex, textTex, addSigns, litWindowsTex, gltfLoader, type SignSpec } from './look';
 import nbUrl from './nbhd.glb?url';
 import nbData from './nbhd.json';
 /** 로드뷰로 건물별로 다시 만든 건물(블렌더 nbhd.glb — 만드는 스크립트 tools/plaza_nbhd/build_nbhd.py) */
@@ -232,13 +231,33 @@ function facadeTex(kind: Kind, mode: 'map' | 'emi' | 'pbr') {
           g.fillRect(x, y + 50, 64, 14);
         }
       } else if (kind === 'house') {
-        win(x + 10, y + 18, 18, 24);
-        win(x + 36, y + 18, 18, 24);
+        // 다가구·빌라(로드뷰: 가로 사이딩 벽 + 큰 창 + 일부 철제 발코니)
+        if (mode === 'map') {
+          g.fillStyle = 'rgba(0,0,0,.07)';
+          for (let k = 0; k < 64; k += 6) g.fillRect(x, y + k, 64, 1); // 사이딩 줄
+        }
+        const wide = r() < 0.5;
+        if (wide) win(x + 8, y + 14, 48, 30);
+        else {
+          win(x + 8, y + 16, 20, 26);
+          win(x + 36, y + 16, 20, 26);
+        }
         if (mode === 'map') {
           g.strokeStyle = '#f4f4f2';
-          g.lineWidth = 2;
-          g.strokeRect(x + 10, y + 18, 18, 24);
-          g.strokeRect(x + 36, y + 18, 18, 24);
+          g.lineWidth = 3;
+          if (wide) g.strokeRect(x + 8, y + 14, 48, 30);
+          else (g.strokeRect(x + 8, y + 16, 20, 26), g.strokeRect(x + 36, y + 16, 20, 26));
+          g.fillStyle = '#d9d6cf';
+          g.fillRect(x + 4, y + 46, 56, 4); // 창 아래 턱
+          if (wide && r() < 0.6) {
+            // 철제 발코니 난간
+            g.fillStyle = '#3a3f45';
+            g.fillRect(x + 6, y + 32, 52, 2);
+            for (let k = 0; k <= 52; k += 4) g.fillRect(x + 6 + k, y + 32, 1, 12);
+          }
+        } else if (mode === 'pbr') {
+          g.fillStyle = '#00e600';
+          g.fillRect(x + 4, y + 46, 56, 4);
         }
       } else if (kind === 'other') {
         win(x + 4, y + 16, 56, 28);
@@ -567,7 +586,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
   {
     addSigns(group, NB.signs, signMats);
     const lit = litWindowsTex(13, 0.5);
-    new GLTFLoader().load(nbUrl, (gl) => {
+    gltfLoader().load(nbUrl, (gl) => {
       gl.scene.traverse((o) => {
         const m0 = o as THREE.Mesh;
         if (!m0.isMesh) return;

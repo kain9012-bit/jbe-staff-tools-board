@@ -5,7 +5,7 @@
 import logoSigUrl from './logoSig.png';
 import slogan2Url from './slogan2.png';
 import hqGlbUrl from './hq.glb?url';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { gltfLoader } from './look';
 
 export function makeHQ(T, scene, NIGHT_MATS, opt = {}) {
   /** 블렌더 모델(hq.glb)이 본관·전면동·게이트타워 몸체를 맡음 — 아래 코드 몸체는 건너뜀 */
@@ -329,7 +329,7 @@ export function makeHQ(T, scene, NIGHT_MATS, opt = {}) {
       GlassLobby: [nightTex(T, 40, 70, [2, 4, 36, 60], 0.9, 37, 16), 1.0],
       GlassTower: [nightTex(T, 40, 100, [3, 4, 34, 70], 0.7, 41, 16), 1.0],
     };
-    new GLTFLoader().load(hqGlbUrl, (gl) => {
+    gltfLoader().load(hqGlbUrl, (gl) => {
       gl.scene.traverse((o) => {
         if (!o.isMesh) return;
         o.castShadow = true;

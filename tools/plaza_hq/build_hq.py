@@ -2,6 +2,7 @@
 좌표: 블렌더 X=동, Y=북, Z=높이(m), 원점 = 본관 중심 → glTF(+Y 위)로 내보내면 three (x, h, -y)
 드론 사진(2024-05-10) 기준 어림: 본관 8층 커튼월(로비 2개층 5.5m + 업무 6개층 4m),
 전면 저층동(회색 금속 틀 + 기운 유리), 게이트타워(흰 격자 틀 + 유리 + 날개 지붕).
+만든 뒤 용량 줄이기(필수): npx @gltf-transform/cli meshopt 입력.glb src/plaza/출력.glb --level medium
 """
 import bpy, bmesh, math, random, sys
 from mathutils import Vector
@@ -183,6 +184,32 @@ def facade(poly, levels, glass, bay, floor_band, band_h, mull_d, z_top, cells_of
 
 run = facade(MAIN, LOBBY, 'GlassLobby', BAY * 2, True, 0.7, 0.18, 11.0)
 facade(MAIN, OFFICE, 'Glass', BAY, True, 0.55, 0.12, MH)
+# 본관 북쪽 면(로드뷰 2026.02): 서쪽 끝·가운데 계단실은 회색 판넬 + 작은 네모 창, 나머지는 가로 띠 유리
+def gray_panel(a, b, t0, t1):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy)
+    ux, uy = dx / L, dy / L
+    nx, ny = uy, -ux
+    ang = math.atan2(dy, dx)
+    s0, s1 = L * t0, L * t1
+    P = lambda t, o, z: (a[0] + ux * t + nx * o, a[1] + uy * t + ny * o, z)
+    box('Band', P((s0 + s1) / 2, 0.25, (0.5 + MH) / 2), (s1 - s0, 0.4, MH - 0.5), ang)
+    for z in OFFICE[1:]:
+        box('Alu', P((s0 + s1) / 2, 0.48, z - 0.05), (s1 - s0, 0.1, 0.12), ang)   # 판넬 줄눈
+    n = max(1, int((s1 - s0) / 2.4))
+    for f in range(len(OFFICE) - 1):
+        for k in range(n):
+            tc = s0 + (s1 - s0) * (k + 0.5) / n
+            zc = OFFICE[f] + 2.0
+            ACC['Glass'].quad(P(tc - 0.55, 0.47, zc - 0.55), P(tc + 0.55, 0.47, zc - 0.55), P(tc + 0.55, 0.47, zc + 0.55), P(tc - 0.55, 0.47, zc + 0.55), ((k, f), (k + 1, f), (k + 1, f + 1), (k, f + 1)), tint())
+            box('Alu', P(tc, 0.5, zc - 0.62), (1.3, 0.12, 0.12), ang)
+NA, NB = MAIN[-1], MAIN[0]          # 북서쪽 긴 변: (4,8.1) → (-42.6,-17.7)
+gray_panel(NA, NB, 0.80, 1.0)       # 서쪽 끝(현수막 자리)
+gray_panel(NA, NB, 0.0, 0.12)       # 가운데 계단실
+# 지붕 끝 곡선 처마(얇은 판이 바깥으로 1.2m)
+prism('Band', offset(MAIN, 1.2), MH + 1.6, MH + 2.0, top=False)
+cap.append(('Band', offset(MAIN, 1.2), MH + 2.0, True))
+
 # 옥상 난간(흰 띠) + 지붕판 + 옥상 설비
 prism('Band', offset(MAIN, 0.25), MH, MH + 1.6, top=False)
 prism('Band', offset(MAIN, -0.1), MH, MH + 1.6, top=False)  # 안쪽 면

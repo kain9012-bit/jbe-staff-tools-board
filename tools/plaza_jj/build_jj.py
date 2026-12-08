@@ -8,6 +8,7 @@
   지원청: 층마다 회색 층띠 + 황토색 벽에 창 한 줄, 양 끝 회색 판, 가운데 현관(회색 차양 + 세로 유리), 옥상 국기봉, 초록 간판
   전일초: 크림색 벽 + 붉은 벽돌 띠, 가운데 현관탑 위 초록 돔
   교육문화관: 크림색 석재 + 띠창, 파란 글자 간판 / 공연장: 짙은 갈색 벽돌 + 큰 '공연장' 글자 + 1층 유리 로비
+만든 뒤 용량 줄이기(필수): npx @gltf-transform/cli meshopt 입력.glb src/plaza/출력.glb --level medium
 """
 import bpy, bmesh, math, random, sys, json
 
@@ -261,6 +262,11 @@ for i in range(len(pv)):
         ACC['JGlass'].quad((a[0] + ux * t0 + nx * 0.06, a[1] + uy * t0 + ny * 0.06, 0.4), (a[0] + ux * t1 + nx * 0.06, a[1] + uy * t1 + ny * 0.06, 0.4),
                            (a[0] + ux * t1 + nx * 0.06, a[1] + uy * t1 + ny * 0.06, 2.9), (a[0] + ux * t0 + nx * 0.06, a[1] + uy * t0 + ny * 0.06, 2.9), ((k, 0), (k + 1, 0), (k + 1, 1), (k, 1)))
 
+# ───── 태진로·벚꽃로 남서 모서리(로드뷰 2026.02, 외곽은 지도 보고 어림) ─────
+# SKT 대리점: 흰 2층 / 그 서쪽 식당 건물: 베이지 3층(2층 유리 + 갈색 간판 띠) / 더 서쪽 흰 6층
+block(OWN['skt'], 2, FL=3.9, wall='JWhite2', band='JWhite2', end=None, win_w=3.0, win_h=1.5, parapet=0.9)
+block(OWN['rest'], 3, FL=3.5, wall='CStone', band='CBand', end=None, strip=True, win_h=1.6, parapet=0.8)
+block(OWN['dmb'], 6, FL=3.4, wall='JWhite2', band='JWhite2', end='JPanel', end_w=2.0, win_w=2.2, win_h=1.6)
 # ───── 메시 ─────
 for name, A in ACC.items():
     if not A.f: continue

@@ -6,12 +6,11 @@
  * 좌표: 원점 = 지원청 부지 중심, x=동, y=북(m). 장면에서는 JJ_OFF 만큼 옮겨 놓음.
  */
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import jjUrl from './jj.glb?url';
 import data from './jj.json';
 import { flatGeo, ribbonGeo, windowTex } from './surround';
-import { plantTrees, worldGrain, grassTex, textTex } from './look';
+import { plantTrees, worldGrain, grassTex, textTex, gltfLoader } from './look';
 
 /** 도교육청 원점 기준 지원청 부지 중심(m) */
 export const JJ_OFF: [number, number] = [3092.5, 2871.1];
@@ -205,7 +204,7 @@ export function makeJJ(scene: THREE.Scene, opt: { shadows: boolean; onLoad?: () 
   }
   // 지원청 건물(블렌더)
   const glassMats: THREE.MeshStandardMaterial[] = [];
-  new GLTFLoader().load(jjUrl, (gl) => {
+  gltfLoader().load(jjUrl, (gl) => {
     gl.scene.traverse((o) => {
       const m0 = o as THREE.Mesh;
       if (!m0.isMesh) return;
