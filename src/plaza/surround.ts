@@ -19,9 +19,9 @@ import nbData from './nbhd.json';
 const NB = nbData as unknown as { ids: number[]; signs: SignSpec[] };
 const NB_IDS = new Set(NB.ids);
 
-/** [유형, 높이, 벽색, 지붕색, 지붕 모양(flat|hip|gable|pyr), 외곽선, 둘러싼 사각형] */
-type Rec = [string, number, string, string, string, number[], number[]];
-const D = data as unknown as {
+/** [유형, 높이, 벽색, 지붕색, 지붕 모양(flat|hip|gable|pyr|barrel), 외곽선, 둘러싼 사각형, 꼬리표, (학교) 띠색] */
+type Rec = [string, number, string, string, string, number[], number[], string?, string?];
+export type AreaData = {
   b: Rec[];
   r: [string, number[]][];
   a: [string, number[]][];
@@ -31,17 +31,20 @@ const D = data as unknown as {
   deck?: number[][];
   gz?: number[][];
   lines?: number[][];
+  /** 학교 울타리(선) */
+  fence?: number[][];
 };
+const D0 = data as unknown as AreaData;
 
 const AREA_COL: Record<string, string> = {
   res: '#c9ceb3', com: '#cfccbf', park: '#a3c27c', wood: '#8fae69', water: '#7eb2d8', pitch: '#c9b07d',
   f_sand: '#d9c290', f_turf: '#5f9e52', f_court: '#4f84b6', f_track: '#c2654c',
-  parking: '#9a9ea4', open: '#d3c99d', reed: '#b3c287', pond: '#6db7a8', court: '#3fa58f', tennis: '#4f8f6a',
+  parking: '#9a9ea4', open: '#d3c99d', sch: '#b4afa3', reed: '#b3c287', pond: '#6db7a8', court: '#3fa58f', tennis: '#4f8f6a',
 };
-const AREA_ORDER = ['res', 'com', 'park', 'wood', 'parking', 'pitch', 'open', 'reed', 'water', 'pond', 'f_sand', 'f_turf', 'f_track', 'f_court', 'court', 'tennis'];
+const AREA_ORDER = ['res', 'com', 'park', 'wood', 'parking', 'sch', 'pitch', 'open', 'reed', 'water', 'pond', 'f_sand', 'f_turf', 'f_track', 'f_court', 'court', 'tennis'];
 /** 도로 폭(m) — 실제 폭에 가깝게 */
 const ROAD_W: Record<string, number> = {
-  secondary: 20, secondary_link: 9, tertiary: 15, tertiary_link: 8, unclassified: 9, residential: 7,
+  primary: 24, secondary: 20, secondary_link: 9, tertiary: 15, tertiary_link: 8, unclassified: 9, residential: 7,
   living_street: 6, service: 5, pedestrian: 4, footway: 2.4, cycleway: 2.4, path: 2,
 };
 const PATHS = new Set(['footway', 'cycleway', 'path', 'pedestrian']);
@@ -179,7 +182,7 @@ export const WATER_T = { value: 0 };
  *  apt: 긴 창 + 발코니 난간 / shop: 큰 유리 + 층띠 / house: 작은 창 둘 / other: 학교·공장형 긴 창
  *  store: 상가 1층(가게 유리 + 간판 띠, 띠 색은 칸마다 다름)
  */
-type Kind = 'apt' | 'shop' | 'house' | 'other' | 'store';
+type Kind = 'apt' | 'shop' | 'house' | 'other' | 'store' | 'school' | 'schoolC' | 'schoolE' | 'gym';
 const facadeCache: Record<string, THREE.CanvasTexture> = {};
 function facadeTex(kind: Kind, mode: 'map' | 'emi' | 'pbr') {
   const key = kind + mode;
@@ -194,7 +197,8 @@ function facadeTex(kind: Kind, mode: 'map' | 'emi' | 'pbr') {
   const FRAME = mode === 'map' ? '#e9ecef' : mode === 'emi' ? '#000000' : '#00b000';
   g.fillStyle = WALL;
   g.fillRect(0, 0, 256, 256);
-  const lit = () => (r() < 0.45 ? (r() < 0.7 ? '#ffd9a0' : '#fff2d8') : null);
+  const litK = kind.startsWith('school') || kind === 'gym' ? 0.14 : 0.45;
+  const lit = () => (r() < litK ? (r() < 0.7 ? '#ffd9a0' : '#fff2d8') : null);
   const win = (x: number, y: number, w: number, h: number) => {
     if (mode === 'emi') {
       const l = lit();
@@ -265,6 +269,59 @@ function facadeTex(kind: Kind, mode: 'map' | 'emi' | 'pbr') {
           g.fillStyle = FRAME;
           for (const k of [18, 32, 46]) g.fillRect(x + k, y + 16, 2, 28);
         }
+      } else if (kind === 'school') {
+        // 학교 교실 쪽(로드뷰 흔한 꼴): 한 칸 3.0m × 층 3.8m — 허리벽 0.9m, 큰 미닫이 창(흰 창틀 4쪽 + 위 고정창)
+        const wx = x + 4, wy = y + 14, ww = 56, wh = 36;
+        win(wx, wy, ww, wh);
+        if (mode !== 'emi') {
+          g.fillStyle = mode === 'map' ? '#f6f6f2' : FRAME;
+          g.fillRect(wx - 2, wy - 2, ww + 4, 3);
+          g.fillRect(wx - 2, wy + wh - 1, ww + 4, 3);
+          g.fillRect(wx - 2, wy, 3, wh);
+          g.fillRect(wx + ww - 1, wy, 3, wh);
+          for (const k of [14, 28, 42]) g.fillRect(wx + k - 1, wy + 9, 2, wh - 9);
+          g.fillRect(wx, wy + 8, ww, 2); // 위 고정창 가름대
+          g.fillStyle = mode === 'map' ? 'rgba(0,0,0,.10)' : FRAME;
+          g.fillRect(x, y + 52, 64, 2); // 창 아래 턱 그림자
+        }
+      } else if (kind === 'schoolC') {
+        // 복도 쪽: 높이 달린 가로 띠창
+        win(x + 5, y + 10, 54, 22);
+        if (mode !== 'emi') {
+          g.fillStyle = mode === 'map' ? '#f6f6f2' : FRAME;
+          g.fillRect(x + 3, y + 8, 58, 3);
+          g.fillRect(x + 3, y + 31, 58, 3);
+          for (const k of [5, 31, 57]) g.fillRect(x + k, y + 10, 2, 22);
+        }
+      } else if (kind === 'schoolE') {
+        // 끝 벽: 거의 민벽, 두 번째 칸에 계단실 세로창
+        if (i === 1) {
+          win(x + 20, y + 4, 24, 56);
+          if (mode !== 'emi') {
+            g.fillStyle = mode === 'map' ? '#f6f6f2' : FRAME;
+            g.fillRect(x + 18, y + 2, 28, 3);
+            g.fillRect(x + 31, y + 4, 2, 56);
+            g.fillRect(x + 20, y + 30, 24, 2);
+          }
+        } else if (mode === 'map') {
+          g.fillStyle = 'rgba(0,0,0,.05)';
+          g.fillRect(x, y + 62, 64, 2); // 층 줄눈
+        }
+      } else if (kind === 'gym') {
+        // 강당·체육관: 아래는 벽, 위에 높은 띠창(한 칸 4m × 벽 전체 높이)
+        win(x + 4, y + 9, 56, 15);
+        if (mode !== 'emi') {
+          g.fillStyle = mode === 'map' ? '#f6f6f2' : FRAME;
+          g.fillRect(x + 2, y + 7, 60, 3);
+          g.fillRect(x + 2, y + 23, 60, 3);
+          for (const k of [4, 22, 41, 58]) g.fillRect(x + k, y + 9, 2, 15);
+          if (mode === 'map') {
+            g.fillStyle = 'rgba(0,0,0,.06)';
+            for (let k = 0; k < 64; k += 16) g.fillRect(x + k, y + 28, 1, 36); // 벽 판 줄눈
+            g.fillStyle = 'rgba(0,0,0,.10)';
+            g.fillRect(x, y + 27, 64, 2);
+          }
+        }
       } else {
         // store: 위 간판 띠 + 아래 가게 유리(문 포함). 4칸마다 띠 색이 다름
         const SIGN = ['#c8323a', '#1f5fb8', '#1b8a5a', '#f2c21b', '#ffffff', '#5a3a2a', '#e0602a', '#2a2f38'];
@@ -306,10 +363,200 @@ const kindOf = (t: string): Kind => (t === 'apt' ? 'apt' : t === 'shop' ? 'shop'
 /** 로드뷰(카카오 2026.02)로 확인한 이름난 건물 — 중심 좌표(본관 원점, m)로 찾음 */
 const LANDMARKS: { at: [number, number]; style: 'glassFrame'; signs: { t: string; bg: string; fg: string; z: [number, number]; w: number; face: [number, number]; font?: number }[] }[] = [];
 
+type Acc = { P: number[]; C: number[]; U: number[]; N: number[] };
+/**
+ * 학교 건물(VWorld 외곽선·층수) — 전국 학교에 흔한 꼴로 만듦
+ *  · 교실 쪽(남향, 남북이 애매하면 동쪽): 큰 창 + 층마다 차양(가로 콘크리트 띠)
+ *  · 복도 쪽: 높이 달린 띠창 / 짧은 끝 벽: 민벽 + 계단실 세로창
+ *  · 옥상: 색 띠 난간 + 계단실 / 강당·체육관: 위 띠창 + 둥근 금속 지붕
+ */
+function buildSchools(recs: { p: [number, number][]; h: number; gym: boolean; wall: string; roof: string; acc: string; obb: number[] }[], ACC: Record<Kind, Acc>) {
+  if (!recs.length) return;
+  const wallC = new THREE.Color(), accC = new THREE.Color(), roofC = new THREE.Color(), ledgeC = new THREE.Color();
+  const Z = 0.005;
+  const quad = (A: Acc, q: number[][], col: THREE.Color, n: number[], uv?: number[]) => {
+    const [a, b, c, d] = q;
+    A.P.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const u = uv ?? [Z, Z, Z, Z, Z, Z, Z, Z];
+    A.U.push(u[0], u[1], u[2], u[3], u[4], u[5], u[0], u[1], u[4], u[5], u[6], u[7]);
+    for (let k = 0; k < 6; k++) (A.C.push(col.r, col.g, col.b), A.N.push(n[0], n[1], n[2]));
+  };
+  const tri = (A: Acc, a: number[], b: number[], c: number[], col: THREE.Color) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    A.P.push(...a, ...b, ...c);
+    A.U.push(Z, Z, Z, Z, Z, Z);
+    for (let k = 0; k < 3; k++) (A.C.push(col.r, col.g, col.b), A.N.push(nx, ny, nz));
+  };
+  const V = (x: number, y: number, z: number) => [x, z, -y];
+  for (const r of recs) {
+    const { p, h } = r;
+    wallC.set(r.wall);
+    accC.set(r.acc);
+    roofC.set(r.roof);
+    ledgeC.copy(wallC).lerp(new THREE.Color('#ffffff'), 0.55);
+    // 긴 축(둘러싼 사각형)
+    const q = pts(r.obb ?? []);
+    let ax = 1, ay = 0, L = 0, Sh = 0;
+    if (q.length === 4) {
+      const e1 = Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]), e2 = Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1]);
+      const [a0, b0] = e1 >= e2 ? [q[0], q[1]] : [q[1], q[2]];
+      L = Math.max(e1, e2); Sh = Math.min(e1, e2);
+      ax = (b0[0] - a0[0]) / L; ay = (b0[1] - a0[1]) / L;
+    }
+    const floors = Math.max(1, Math.round((h - 0.2) / 3.8));
+    /* 벽 */
+    let run = 0;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.05) continue;
+      const dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
+      const nx = dy, ny = -dx; // 바깥쪽
+      let kind: Kind;
+      if (r.gym) kind = 'gym';
+      else {
+        const along = Math.abs(dx * ax + dy * ay);
+        const long = len >= 14 || (along > 0.7 && len >= 8);
+        const south = -ny;
+        kind = !long ? 'schoolE' : south > 0.3 || (Math.abs(south) <= 0.3 && nx > 0) ? 'school' : 'schoolC';
+      }
+      const A = ACC[kind];
+      const BAY = r.gym ? 4 : 3, FL = r.gym ? h : 3.8;
+      const u0 = run / BAY, u1 = (run + len) / BAY;
+      run += len;
+      const v0 = -0.5 / FL, v1 = h / FL;
+      quad(A, [V(a[0], a[1], -0.5), V(b[0], b[1], -0.5), V(b[0], b[1], h), V(a[0], a[1], h)], wallC, [nx, 0, -ny], [u0, v0, u1, v0, u1, v1, u0, v1]);
+      /* 난간(옥상 둘레): 바깥은 띠색, 안쪽은 벽색 */
+      const PH = r.gym ? 0.5 : 0.95;
+      const o = 0.03, ii = 0.25;
+      const ao = [a[0] + nx * o, a[1] + ny * o], bo = [b[0] + nx * o, b[1] + ny * o];
+      const ai = [a[0] - nx * ii, a[1] - ny * ii], bi = [b[0] - nx * ii, b[1] - ny * ii];
+      quad(ACC.school, [V(ao[0], ao[1], h - 0.15), V(bo[0], bo[1], h - 0.15), V(bo[0], bo[1], h + PH), V(ao[0], ao[1], h + PH)], r.gym ? ledgeC : accC, [nx, 0, -ny]);
+      quad(ACC.school, [V(ai[0], ai[1], h), V(bi[0], bi[1], h), V(bi[0], bi[1], h + PH), V(ai[0], ai[1], h + PH)], wallC, [-nx, 0, ny]);
+      quad(ACC.school, [V(ao[0], ao[1], h + PH), V(bo[0], bo[1], h + PH), V(bi[0], bi[1], h + PH), V(ai[0], ai[1], h + PH)], ledgeC, [0, 1, 0]);
+      /* 차양: 교실 쪽 창 위마다 0.6m 내민 콘크리트 띠 */
+      if (kind === 'school' && len > 4) {
+        const out = 0.6, t0 = 0.15 / len;
+        const sa = [a[0] + dx * 0.15, a[1] + dy * 0.15], sb = [b[0] - dx * 0.15, b[1] - dy * 0.15];
+        void t0;
+        const sao = [sa[0] + nx * out, sa[1] + ny * out], sbo = [sb[0] + nx * out, sb[1] + ny * out];
+        for (let f = 0; f < floors; f++) {
+          const zb = f * 3.8 + 3.05, zt = zb + 0.16;
+          if (zt > h - 0.3) break;
+          quad(ACC.school, [V(sa[0], sa[1], zt), V(sb[0], sb[1], zt), V(sbo[0], sbo[1], zt), V(sao[0], sao[1], zt)], ledgeC, [0, 1, 0]);
+          quad(ACC.school, [V(sao[0], sao[1], zb), V(sbo[0], sbo[1], zb), V(sbo[0], sbo[1], zt), V(sao[0], sao[1], zt)], ledgeC, [nx, 0, -ny]);
+          quad(ACC.school, [V(sa[0], sa[1], zb), V(sb[0], sb[1], zb), V(sbo[0], sbo[1], zb), V(sao[0], sao[1], zb)], ledgeC.clone().multiplyScalar(0.8), [0, -1, 0]);
+        }
+      }
+    }
+    /* 지붕 판 */
+    const tris = THREE.ShapeUtils.triangulateShape(p.map(([x, y]) => new THREE.Vector2(x, y)), []);
+    for (const t of tris) tri(ACC.school, V(p[t[0]][0], p[t[0]][1], h), V(p[t[1]][0], p[t[1]][1], h), V(p[t[2]][0], p[t[2]][1], h), roofC);
+    if (q.length !== 4) continue;
+    const e1 = Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]), e2 = Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1]);
+    const [a0, b0, , d0] = e1 >= e2 ? q : [q[1], q[2], q[3], q[0]];
+    const bx = -ay, by = ax; // 짧은 축
+    if (r.gym) {
+      /* 둥근 금속 지붕(긴 축을 따라) */
+      const rise = Math.max(1.2, Math.min(Sh * 0.13, 3.6)), SEG = 12, ov = 0.4;
+      const metal = roofC;
+      const pt = (s: number, t: number) => {
+        // s: 긴 축 0~1, t: 짧은 축 0~1
+        const x = a0[0] + (b0[0] - a0[0]) * s + (d0[0] - a0[0]) * t, y = a0[1] + (b0[1] - a0[1]) * s + (d0[1] - a0[1]) * t;
+        return [x, y];
+      };
+      const ext = ov / Math.max(L, 1), exs = ov / Math.max(Sh, 1);
+      for (let k = 0; k < SEG; k++) {
+        const t0 = -exs + (k / SEG) * (1 + 2 * exs), t1 = -exs + ((k + 1) / SEG) * (1 + 2 * exs);
+        const z0 = h + 0.2 + rise * Math.sin(Math.PI * Math.min(1, Math.max(0, t0))), z1 = h + 0.2 + rise * Math.sin(Math.PI * Math.min(1, Math.max(0, t1)));
+        const A0 = pt(-ext, t0), B0 = pt(1 + ext, t0), A1 = pt(-ext, t1), B1 = pt(1 + ext, t1);
+        tri(ACC.school, V(A0[0], A0[1], z0), V(B0[0], B0[1], z0), V(B1[0], B1[1], z1), metal);
+        tri(ACC.school, V(A0[0], A0[1], z0), V(B1[0], B1[1], z1), V(A1[0], A1[1], z1), metal);
+      }
+      // 박공 끝(벽색 반원)
+      for (const s0 of [0, 1]) {
+        for (let k = 0; k < SEG; k++) {
+          const t0 = k / SEG, t1 = (k + 1) / SEG;
+          const P0 = pt(s0, t0), P1 = pt(s0, t1);
+          tri(ACC.school, V(P0[0], P0[1], h), V(P1[0], P1[1], h), V(P1[0], P1[1], h + 0.2 + rise * Math.sin(Math.PI * t1)), wallC);
+          tri(ACC.school, V(P0[0], P0[1], h), V(P1[0], P1[1], h + 0.2 + rise * Math.sin(Math.PI * t1)), V(P0[0], P0[1], h + 0.2 + rise * Math.sin(Math.PI * t0)), wallC);
+        }
+      }
+      continue;
+    }
+    /* 옥상 계단실: 긴 축 한쪽 1/4 지점 */
+    if (L > 20 && Sh > 9) {
+      const cx = a0[0] + (b0[0] - a0[0]) * 0.22 + (d0[0] - a0[0]) * 0.5, cy = a0[1] + (b0[1] - a0[1]) * 0.22 + (d0[1] - a0[1]) * 0.5;
+      if (inPoly(cx, cy, p)) {
+        const hw = 3.4, hd = Math.min(2.6, Sh / 2 - 1.5), H2 = 3.3;
+        const c4 = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [cx + ax * u + bx * v, cy + ay * u + by * v]);
+        for (let k = 0; k < 4; k++) {
+          const a = c4[k], b = c4[(k + 1) % 4];
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len;
+          quad(ACC.schoolE, [V(a[0], a[1], h), V(b[0], b[1], h), V(b[0], b[1], h + H2), V(a[0], a[1], h + H2)], wallC, [nx, 0, -ny], [0, 0, len / 3, 0, len / 3, H2 / 3.8, 0, H2 / 3.8]);
+        }
+        quad(ACC.school, [V(c4[0][0], c4[0][1], h + H2), V(c4[1][0], c4[1][1], h + H2), V(c4[2][0], c4[2][1], h + H2), V(c4[3][0], c4[3][1], h + H2)], ledgeC, [0, 1, 0]);
+      }
+    }
+  }
+}
+
+/** 칸마다 새로 만들지 않고 같이 쓰는 재질 */
+const MC: Record<string, unknown> = {};
+const cm = <M,>(k: string, f: () => M): M => (MC[k] ??= f()) as M;
+const roadMat = (units: number) =>
+  cm('road' + units, () => worldGrain(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: units }), { scale: 4, amount: 0.55, macro: 0.25 }));
+const bldMat = (kind: Kind) =>
+  cm('bld' + kind, () => {
+    const map = facadeTex(kind, 'map'), emi = facadeTex(kind, 'emi'), rm = facadeTex(kind, 'pbr');
+    // 벽은 거칠게, 창은 매끈하게(하늘이 비침)
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughnessMap: rm, metalnessMap: rm, roughness: 1, metalness: 1, envMapIntensity: 1.1, emissiveMap: emi, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0, side: THREE.DoubleSide });
+    worldGrain(mat, { scale: 9, amount: 0.22, macro: 0.2 });
+    if (kind === 'store') {
+      // 가게 줄은 1층 한 줄만(세로 반복 없이)
+      [map, emi, rm].forEach((t) => (t.repeat.set(0.25, 0.25), (t.offset.y = 0)));
+    }
+    return mat;
+  });
+/** 학교 울타리: 초록 철망 + 3m마다 기둥 */
+const fenceMat = () =>
+  cm('fence', () => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    g.strokeStyle = 'rgba(52,110,70,.85)';
+    g.lineWidth = 1.2;
+    for (let k = -64; k < 128; k += 6) {
+      g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 64, 64); g.stroke();
+      g.beginPath(); g.moveTo(k + 64, 0); g.lineTo(k, 64); g.stroke();
+    }
+    g.fillStyle = '#2f6a45';
+    g.fillRect(0, 0, 4, 64); // 기둥
+    g.fillRect(0, 0, 64, 4); // 윗 띠
+    g.fillRect(0, 58, 64, 6); // 아랫 띠
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    return new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.35, transparent: false, side: THREE.DoubleSide, roughness: 0.7, metalness: 0.2 });
+  });
+
 export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: boolean; avoid: (x: number, y: number) => boolean }) {
+  return buildArea(scene, D0, { ...opt, hq: true });
+}
+
+/**
+ * 동네 한 덩어리(건물·도로·땅 쓰임·나무)를 만듦
+ *  - 도교육청 둘레(surround.json, hq) · 학교 둘레 칸(public/plaza_sch/*.json)이 같은 방식으로 그려짐
+ */
+export function buildArea(parent: THREE.Object3D, D: AreaData, opt: { shadows: boolean; low?: boolean; avoid?: (x: number, y: number) => boolean; hq?: boolean }) {
   const group = new THREE.Group();
-  group.name = 'surround';
-  scene.add(group);
+  group.name = opt.hq ? 'surround' : 'area';
+  parent.add(group);
   const tmpC = new THREE.Color();
 
   /* 땅 쓰임 */
@@ -327,7 +574,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     if (waters.length) {
       const w = new THREE.Mesh(
         mergeGeometries(waters),
-        waterMat(),
+        cm('water', waterMat),
       );
       w.position.y = 0.01;
       w.receiveShadow = opt.shadows;
@@ -336,7 +583,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       waters.forEach((g) => g.dispose());
     }
     if (geos.length) {
-      const m = new THREE.Mesh(mergeGeometries(geos), landMat());
+      const m = new THREE.Mesh(mergeGeometries(geos), cm('land', landMat));
       m.receiveShadow = opt.shadows;
       m.renderOrder = -2;
       group.add(m);
@@ -366,7 +613,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     // 겹마다 높이를 조금씩 달리해 멀리서도 깜빡이지 않게
     const layer = (geos: THREE.BufferGeometry[], units: number, y: number) => {
       if (!geos.length) return;
-      const m = new THREE.Mesh(mergeGeometries(geos), worldGrain(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: units }), { scale: 4, amount: 0.55, macro: 0.25 }));
+      const m = new THREE.Mesh(mergeGeometries(geos), roadMat(units));
       m.position.y = y;
       m.geometry.computeVertexNormals();
       m.receiveShadow = opt.shadows;
@@ -390,12 +637,14 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     const ACC: Record<Kind, { P: number[]; C: number[]; U: number[]; N: number[] }> = {
       apt: { P: [], C: [], U: [], N: [] }, shop: { P: [], C: [], U: [], N: [] }, house: { P: [], C: [], U: [], N: [] },
       other: { P: [], C: [], U: [], N: [] }, store: { P: [], C: [], U: [], N: [] },
+      school: { P: [], C: [], U: [], N: [] }, schoolC: { P: [], C: [], U: [], N: [] }, schoolE: { P: [], C: [], U: [], N: [] }, gym: { P: [], C: [], U: [], N: [] },
     };
     const wallC = new THREE.Color(), roofC = new THREE.Color();
     const BAY = 3.4, FLOOR = 3.2, STORE = 3.8;
     let bseed = 97;
     const brnd = () => ((bseed = (bseed * 16807) % 2147483647) / 2147483647);
     const landmarkRecs: { p: [number, number][]; h: number; lm: (typeof LANDMARKS)[number] }[] = [];
+    const schoolRecs: { p: [number, number][]; h: number; gym: boolean; wall: string; roof: string; acc: string; obb: number[] }[] = [];
     for (const [bi, rec] of D.b.entries()) {
       const [type, hgt, wall, roof, , f] = rec;
       let p = pts(f);
@@ -404,7 +653,11 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       polys.push(p);
       const h = Math.max(3, hgt);
       heights.push(h);
-      if (NB_IDS.has(bi)) continue; // 블렌더 모델이 맡음
+      if (opt.hq && NB_IDS.has(bi)) continue; // 블렌더 모델이 맡음
+      if (type === 'school' || type === 'gym') {
+        schoolRecs.push({ p, h, gym: type === 'gym', wall, roof, acc: rec[8] ?? '#e8e0cc', obb: rec[6] });
+        continue;
+      }
       const cx = p.reduce((s2, q) => s2 + q[0], 0) / p.length, cy = p.reduce((s2, q) => s2 + q[1], 0) / p.length;
       const lm = LANDMARKS.find((l) => Math.hypot(l.at[0] - cx, l.at[1] - cy) < 4);
       if (lm) {
@@ -492,6 +745,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
           A.N.push(0, 1, 0);
         }
     }
+    buildSchools(schoolRecs, ACC);
     for (const kind of Object.keys(ACC) as Kind[]) {
       const A = ACC[kind];
       if (!A.P.length) continue;
@@ -500,14 +754,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       g.setAttribute('normal', new THREE.Float32BufferAttribute(A.N, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(A.U, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(A.C, 3));
-      const map = facadeTex(kind, 'map'), emi = facadeTex(kind, 'emi'), rm = facadeTex(kind, 'pbr');
-      // 벽은 거칠게, 창은 매끈하게(하늘이 비침)
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughnessMap: rm, metalnessMap: rm, roughness: 1, metalness: 1, envMapIntensity: 1.1, emissiveMap: emi, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0, side: THREE.DoubleSide });
-      worldGrain(mat, { scale: 9, amount: 0.22, macro: 0.2 });
-      if (kind === 'store') {
-        // 가게 줄은 1층 한 줄만(세로 반복 없이)
-        [map, emi, rm].forEach((t) => (t.repeat.set(0.25, 0.25), (t.offset.y = 0)));
-      }
+      const mat = bldMat(kind);
       nightMats.push(mat);
       const m = new THREE.Mesh(g, mat);
       m.castShadow = opt.shadows;
@@ -583,7 +830,7 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
   }
 
   /* 로드뷰로 다시 만든 건물 + 간판 */
-  {
+  if (opt.hq) {
     addSigns(group, NB.signs, signMats);
     const lit = litWindowsTex(13, 0.5);
     gltfLoader().load(nbUrl, (gl) => {
@@ -675,8 +922,8 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
     const spots: [number, number][] = [];
     for (let i = 0; i + 1 < T.length; i += 2) {
       const x = T[i], y = T[i + 1];
-      if (opt.low && Math.hypot(x, y) > 300 && (i / 2) % 2) continue; // 휴대폰: 먼 나무는 절반만
-      if (opt.avoid(x, y)) continue;
+      if (opt.low && (!opt.hq || Math.hypot(x, y) > 300) && (i / 2) % 2) continue; // 휴대폰: 먼 나무는 절반만
+      if (opt.avoid?.(x, y)) continue;
       if ((D.gz ?? []).some(([gx, gy]) => Math.hypot(x - gx, y - gy) < 6.5)) continue; // 정자 둘레는 빈터
       spots.push([x, y]);
     }
@@ -701,11 +948,77 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       const ring: [number, number][] = [];
       for (let k = 0; k <= 32; k++) ring.push([cx + Math.cos((k / 32) * Math.PI * 2) * 8, cy + Math.sin((k / 32) * Math.PI * 2) * 8]);
       geos.push(ribbonGeo(ring, 0.35, white));
+      // 학교 운동장 트랙(흰 금 두 줄, 양 끝 반원) — 경기장 둘레보다 조금 바깥
+      const [p0, p1, p2] = e01 >= e12 ? [q[0], q[1], q[2]] : [q[1], q[2], q[3]];
+      const L = Math.max(e01, e12) / 0.9, Wd = Math.min(e01, e12) / 0.9;
+      const ux = (p1[0] - p0[0]) / Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), uy = (p1[1] - p0[1]) / Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const vx = -uy, vy = ux;
+      void p2;
+      for (const inset of [0.6, 1.9]) {
+        const rr = Wd / 2 - inset, half = Math.max(0, L / 2 - inset - rr);
+        if (rr < 4) continue;
+        const loop: [number, number][] = [];
+        for (const sd of [1, -1])
+          for (let k = 0; k <= 16; k++) {
+            const a = -Math.PI / 2 + (k / 16) * Math.PI;
+            const lx = sd * (half + Math.cos(a) * rr), ly = sd * Math.sin(a) * rr;
+            loop.push([cx + ux * lx + vx * ly, cy + uy * lx + vy * ly]);
+          }
+        loop.push(loop[0]);
+        geos.push(ribbonGeo(loop, 0.3, white));
+      }
+      // 골대(흰 기둥 둘 + 가로대): 경기장 짧은 변 가운데
+      for (const sd of [1, -1]) {
+        const gx = cx + ux * sd * (L * 0.9 / 2), gy = cy + uy * sd * (L * 0.9 / 2), gw = Math.min(5, Wd * 0.18);
+        const goal = new THREE.Group();
+        goal.position.set(gx, 0, -gy);
+        goal.rotation.y = Math.atan2(vx, vy) + Math.PI / 2;
+        for (const s2 of [-1, 1]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.0, 0.12), cm('goalM', () => new THREE.MeshStandardMaterial({ color: '#f4f4f0', roughness: 0.5 })));
+          post.position.set(s2 * gw / 2, 1.0, 0);
+          goal.add(post);
+          const back = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.4), post.material);
+          back.position.set(s2 * gw / 2, 0.04, sd * 0.7);
+          goal.add(back);
+        }
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.12, 0.12, 0.12), cm('goalM', () => new THREE.MeshStandardMaterial({ color: '#f4f4f0' })));
+        bar.position.y = 2.0;
+        goal.add(bar);
+        goal.traverse((o) => ((o as THREE.Mesh).castShadow = opt.shadows));
+        group.add(goal);
+      }
     }
     if (geos.length) {
-      const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -8 }));
+      const m = new THREE.Mesh(mergeGeometries(geos), cm('lines', () => new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -8 })));
       m.geometry.computeVertexNormals();
       m.position.y = 0.045;
+      group.add(m);
+    }
+  }
+
+  /* 학교 울타리 */
+  if (D.fence?.length) {
+    const P: number[] = [], U: number[] = [];
+    const FH = 1.8;
+    for (const f of D.fence) {
+      const q = pts(f);
+      let run = 0;
+      for (let k = 0; k + 1 < q.length; k++) {
+        const a = q[k], b = q[k + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len < 0.05) continue;
+        const u0 = run / 3, u1 = (run + len) / 3;
+        run += len;
+        P.push(a[0], 0, -a[1], b[0], 0, -b[1], b[0], FH, -b[1], a[0], 0, -a[1], b[0], FH, -b[1], a[0], FH, -a[1]);
+        U.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
+      }
+    }
+    if (P.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, fenceMat());
+      m.castShadow = opt.shadows;
       group.add(m);
     }
   }
@@ -776,6 +1089,15 @@ export function makeSurround(scene: THREE.Scene, opt: { shadows: boolean; low?: 
       if (!c) return false;
       for (const i of c.polys) if (h < heights[i] + 0.5 && inPoly(x, y, polys[i])) return true;
       return false;
+    },
+    /** 칸을 내릴 때: 모양 자료만 지움(재질·나무 모양은 같이 씀) */
+    dispose() {
+      parent.remove(group);
+      group.traverse((o) => {
+        const im = o as THREE.InstancedMesh;
+        if (im.isInstancedMesh) im.dispose();
+        else if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose();
+      });
     },
     /** 밤: 창에 불 */
     setDark(dark: number) {

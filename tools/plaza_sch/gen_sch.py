@@ -1,0 +1,454 @@
+"""전주 시내 학교 154곳(초·중·고·특수)과 둘레 동네를 3D 광장 조각(타일) 자료로 만듦
+ 자료
+  - 학교 목록·자리: 청사 3D 지도(jbe-hq-3d-map)의 schools.js (교육행정자료 학교 목록 기준)
+  - 학교 부지 경계·도로·땅 쓰임·운동장: © OpenStreetMap 기여자(ODbL)
+  - 건물 외곽선·층수·용도·이름: VWorld GIS건물통합정보(LT_C_BLDGINFO)
+ 좌표: 도교육청 본관 중심 원점, x=동, y=북(m)
+ 출력
+  - public/plaza_sch/<i>_<j>.json : 400m 칸마다 surround.json 과 같은 꼴(b, r, a, t, lines) + fence(울타리)
+  - src/plaza/schools.json : 학교 목록(이름·종류·자리·바로 가기 자리) + 칸 목록
+  - surround.json : 이미 있는 동네(도교육청·지원청) 안 학교 건물의 종류를 학교 건물로 바꿈
+"""
+import json, math, pickle, random, sys, os, collections
+import numpy as np
+from shapely.geometry import Polygon, Point, LineString, MultiLineString, box
+from shapely.ops import unary_union
+from shapely import affinity
+
+OUT_TILES, OUT_INDEX, SUR = sys.argv[1:4]
+O = (127.102486, 35.804403); KX = 90289; KY = 110950
+P = lambda lo, la: ((lo - O[0]) * KX, (la - O[1]) * KY)
+R = 300          # 학교 둘레 반지름(m)
+TILE = 400
+random.seed(5)
+
+s = open('schools.js').read(); S = json.loads(s[s.index('['):s.rindex(']') + 1])
+C = [P(*sc['c']) for sc in S]
+sites = {o['i']: o for o in json.load(open('sites.json'))}
+nodes, ways, rels = pickle.load(open('osm.pkl', 'rb'))
+B = pickle.load(open('vw.pkl', 'rb'))
+
+# 이미 그려 둔 동네(겹치지 않게 뺌)
+EXCL = [box(-1005, -1005, 1005, 1005), box(2700, 2475, 3490, 3275)]
+EX = unary_union(EXCL)
+COV = unary_union([Point(c).buffer(R, 24) for c in C])
+COVX = COV.difference(EX)
+def in_ex(x, y): return EX.contains(Point(x, y))
+
+# ── 학교 부지 ──
+def obb(p):
+    best = None
+    for i in range(len(p)):
+        a, b = p[i], p[(i + 1) % len(p)]
+        L = math.dist(a, b)
+        if L < 0.3: continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        us = [q[0] * ux + q[1] * uy for q in p]; vs = [-q[0] * uy + q[1] * ux for q in p]
+        A = (max(us) - min(us)) * (max(vs) - min(vs))
+        if best is None or A < best[0]: best = (A, ux, uy, min(us), max(us), min(vs), max(vs))
+    if best is None:
+        xs = [q[0] for q in p]; ys = [q[1] for q in p]
+        return [(min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys))], (1.0, 0.0)
+    _, ux, uy, u0, u1, v0, v1 = best
+    Pt = lambda u, v: (u * ux - v * uy, u * uy + v * ux)
+    return [Pt(u0, v0), Pt(u1, v0), Pt(u1, v1), Pt(u0, v1)], (ux, uy)
+
+Bpoly = []
+for b in B:
+    try:
+        pg = Polygon(b['pts'])
+        if not pg.is_valid: pg = pg.buffer(0)
+        Bpoly.append(pg)
+    except Exception:
+        Bpoly.append(None)
+# 겹친 외곽선(한 건물이 여러 기록): 작은 쪽이 80% 넘게 겹치면 낮은 쪽을 버림
+from shapely.strtree import STRtree
+_ok = [k for k, g in enumerate(Bpoly) if g is not None and not g.is_empty]
+_tree = STRtree([Bpoly[k] for k in _ok])
+_drop = set()
+for a_i, k in enumerate(_ok):
+    if k in _drop: continue
+    ga = Bpoly[k]
+    for b_i in _tree.query(ga):
+        k2 = _ok[b_i]
+        if k2 == k or k2 in _drop: continue
+        gb = Bpoly[k2]
+        try: ov = ga.intersection(gb).area
+        except Exception: continue
+        if ov > 0.8 * min(ga.area, gb.area):
+            ha = int(B[k]['p'].get('grnd_flr') or 0); hb = int(B[k2]['p'].get('grnd_flr') or 0)
+            _drop.add(k2 if (ha, ga.area) >= (hb, gb.area) else k)
+            if k in _drop: break
+for k in _drop: Bpoly[k] = None
+print('dup dropped', len(_drop))
+# 공간 찾기용 칸
+grid = collections.defaultdict(list)
+for k, b in enumerate(B):
+    grid[(int(b['c'][0] // 50), int(b['c'][1] // 50))].append(k)
+def blds_near(x0, y0, x1, y1):
+    out = []
+    for i in range(int(x0 // 50) - 1, int(x1 // 50) + 2):
+        for j in range(int(y0 // 50) - 1, int(y1 // 50) + 2):
+            out += grid.get((i, j), [])
+    return out
+
+site_poly = {}
+for i, sc in enumerate(S):
+    if i in sites:
+        pg = Polygon(sites[i]['poly'])
+        if not pg.is_valid: pg = pg.buffer(0)
+        site_poly[i] = pg
+    else:
+        # OSM 경계가 없으면: 가까운 교육연구시설 건물들을 감싼 꼴 + 30m
+        x, y = C[i]
+        ks = [k for k in blds_near(x - 150, y - 150, x + 150, y + 150)
+              if math.dist(B[k]['c'], (x, y)) < 130 and (B[k]['p'].get('usability') == '10000' or sc['s'][:2] in (B[k]['p'].get('bld_nm') or ''))]
+        if ks:
+            site_poly[i] = unary_union([Bpoly[k] for k in ks if Bpoly[k]]).convex_hull.buffer(28, join_style=2)
+        else:
+            site_poly[i] = Point(x, y).buffer(70, 8)
+# 여러 학교가 한 부지를 쓰면 한 번만
+uniq = {}
+for i, pg in site_poly.items():
+    key = tuple(round(v) for v in pg.bounds)
+    uniq.setdefault(key, []).append(i)
+SITES = [(ids, site_poly[ids[0]]) for ids in uniq.values()]
+print('sites', len(SITES))
+
+# ── 학교 벽 색 ──
+CREAM = ['#e6dcc8', '#e2ded4', '#e8dfcc', '#dcd7cc', '#e3d6bd']
+ACC = ['#d9773a', '#3f7fbf', '#5a9a5a', '#c94b4b', '#d9a92e', '#6f5ea8', '#2f8f9a']
+BRICK = ['#8f5a4a', '#94604e', '#86564a', '#9a6650']
+ROOF_FLAT = ['#5f8f6e', '#6f9a80', '#7d9488', '#8f9499']
+GYM_ROOF = ['#4f6f8f', '#6b7a86', '#4f7a5f', '#8a4a3e']
+
+HOUSE = ['#e8e2d6', '#ddd3c2', '#cdbba2', '#f0efea', '#b99b80', '#9e6f5a', '#d8d4cc']
+SHOP = ['#e8e8e4', '#d9d9d5', '#cfc7b9', '#ebe3d4', '#c9ced3', '#b7bcc2']
+ROOF_TILE = ['#4f5a63', '#5d4a44', '#7a4a3e', '#56606a']
+
+def rec_of(b, pg, school=None):
+    """VWorld 건물 → [유형, 높이, 벽색, 지붕색, 지붕모양, 외곽선, 둘레사각형, 띠색]"""
+    p = b['pts']; A = pg.area
+    u = b['p'].get('usability') or ''
+    nm = b['p'].get('bld_nm') or ''
+    fl = int(b['p'].get('grnd_flr') or 0)
+    hv = float(b['p'].get('height') or 0)
+    flat = []
+    for q in p: flat += [round(q[0], 2), round(q[1], 2)]
+    ob = []
+    for q in obb(p)[0]: ob += [round(q[0], 2), round(q[1], 2)]
+    if school is not None:
+        st = school
+        if A < 70:   # 경비실·창고
+            return ['other', 3.2 if fl <= 1 else fl * 3.1, '#e3ded2', '#8f9499', 'flat', flat, ob]
+        gym = any(k in nm for k in ('강당', '체육관', '다목적')) or u == '13000' or (fl == 1 and A > 480 and (hv > 7 or hv == 0) and '급식' not in nm)
+        if gym:
+            h = max(8.5, min(hv, 14)) if hv > 6 else 10.5
+            return ['gym', round(h, 1), st['wall'], st['groof'], 'barrel', flat, ob, '', st['acc']]
+        if fl <= 0: fl = 3 if A > 300 else 1
+        fl = min(fl, 7)
+        return ['school', round(fl * 3.8 + 0.2, 1), st['wall'], st['roof'], 'flat', flat, ob, '', st['acc']]
+    if A < 8: return None
+    if fl <= 0: fl = 1 if A < 60 else 2
+    if u == '01000': typ = 'house'
+    elif u == '02000': typ = 'apt' if fl >= 5 else 'villa'
+    elif u in ('03000', '04000', '14000', '15000', '05000', '06000', '11000', '07000', '09000'): typ = 'shop'
+    else: typ = 'house' if A < 150 else 'other'
+    if typ in ('other', 'house') and fl >= 6: typ = 'apt'
+    h = fl * (2.9 if typ == 'apt' else 3.1) + (0.8 if typ == 'shop' and fl >= 2 else 0.4)
+    wall = random.choice(HOUSE if typ in ('house', 'villa') else SHOP)
+    if typ == 'apt': wall = random.choice(['#ecebe6', '#e6e1d6', '#f0eee8'])
+    pitched = typ == 'house' and fl <= 2 and A < 260 and random.random() < 0.55
+    roof = random.choice(ROOF_TILE) if pitched else random.choice(ROOF_FLAT)
+    rt = random.choice(['hip', 'hip', 'gable']) if pitched else 'flat'
+    return [typ, round(h, 1), wall, roof, rt, flat, ob]
+
+# ── 운동장: 부지 안에서 건물을 피한 가장 큰 직사각형 ──
+def playground(site, bl):
+    ob, (ux, uy) = obb(list(site.exterior.coords)[:-1])
+    ang = math.degrees(math.atan2(uy, ux))
+    cx, cy = site.centroid.x, site.centroid.y
+    rs = affinity.rotate(site, -ang, origin=(cx, cy))
+    rb = [affinity.rotate(b, -ang, origin=(cx, cy)) for b in bl]
+    inner = rs.buffer(-3)
+    if inner.is_empty: return None
+    x0, y0, x1, y1 = rs.bounds
+    G = 2.0
+    nx, ny = int((x1 - x0) / G) + 1, int((y1 - y0) / G) + 1
+    if nx * ny > 60000: G = 3.0; nx, ny = int((x1 - x0) / G) + 1, int((y1 - y0) / G) + 1
+    import shapely
+    xs, ys = np.meshgrid(x0 + (np.arange(nx) + 0.5) * G, y0 + (np.arange(ny) + 0.5) * G)
+    free = shapely.contains_xy(inner, xs, ys)
+    if rb:
+        bun = unary_union([b.buffer(5) for b in rb])
+        free &= ~shapely.contains_xy(bun, xs, ys)
+    best = None
+    h = np.zeros(nx, int)
+    for j in range(ny):
+        h = np.where(free[j], h + 1, 0)
+        st = []
+        for i in range(nx + 1):
+            cur = h[i] if i < nx else 0
+            start = i
+            while st and st[-1][1] >= cur:
+                s0, hh = st.pop()
+                w = (i - s0) * G; hgt = hh * G
+                a, b2 = min(w, 2.0 * hgt), min(hgt, 2.0 * w)
+                sc = a * b2
+                if best is None or sc > best[0]:
+                    # 가운데 맞춰 줄임
+                    cxr = x0 + (s0 + (i - s0) / 2) * G; cyr = y0 + (j + 1 - hh / 2) * G
+                    best = (sc, cxr, cyr, a, b2)
+                start = s0
+            st.append((start, cur))
+    if not best or best[3] < 22 or best[4] < 22 or best[0] < 800: return None
+    _, cxr, cyr, a, b2 = best
+    rect = box(cxr - a / 2, cyr - b2 / 2, cxr + a / 2, cyr + b2 / 2)
+    rect = affinity.rotate(rect, ang, origin=(cx, cy))
+    return [(round(x, 2), round(y, 2)) for x, y in list(rect.exterior.coords)[:-1]]
+
+def flatten(pts): return [v for q in pts for v in (round(q[0], 2), round(q[1], 2))]
+
+tiles = collections.defaultdict(lambda: {'b': [], 'r': [], 'a': [], 't': [], 'lines': [], 'fence': []})
+def tkey(x, y): return f'{int(math.floor(x / TILE))}_{int(math.floor(y / TILE))}'
+
+school_bidx = set()
+index = []
+sur = json.load(open(SUR))
+# 이미 있는 동네 건물의 중심
+def cen(f): return (sum(f[0::2]) / (len(f) // 2), sum(f[1::2]) / (len(f) // 2))
+sur_c = [cen(r[5]) for r in sur['b']]
+sur_has_pg = [Polygon(list(zip(f[0::2], f[1::2]))) for k, f in sur['a'] if k in ('f_sand', 'f_turf', 'pitch', 'f_track') and len(f) >= 6]
+n_retag = 0
+
+for ids, site in SITES:
+    sc0 = S[ids[0]]
+    old = [S[i] for i in ids]
+    rng = random.Random(ids[0] * 7 + 3)
+    brick = rng.random() < 0.3
+    st = {'wall': rng.choice(BRICK) if brick else rng.choice(CREAM), 'acc': '#e8e0cc' if brick else rng.choice(ACC),
+          'roof': rng.choice(ROOF_FLAT), 'groof': rng.choice(GYM_ROOF)}
+    x0, y0, x1, y1 = site.bounds
+    ks = [k for k in blds_near(x0, y0, x1, y1) if Bpoly[k] is not None and site.contains(Point(B[k]['c']))]
+    sb = []
+    for k in ks:
+        school_bidx.add(k)
+        r = rec_of(B[k], Bpoly[k], st)
+        sb.append((k, r))
+        cx, cy = B[k]['c']
+        if not in_ex(cx, cy): tiles[tkey(cx, cy)]['b'].append(r)
+    # 이미 있는 동네 안 학교: surround.json 건물 종류 바꾸기
+    exsite = in_ex(site.centroid.x, site.centroid.y)
+    if exsite:
+        for bi, r in enumerate(sur['b']):
+            if r[0] == 'gym' or (r[0] == 'school' and len(r) > 8): continue
+            if site.contains(Point(sur_c[bi])):
+                if r[0] == 'school':   # 청사 3D 지도에서 이미 학교로 표시된 건물: 높이는 그대로, 띠색만
+                    f = r[5]; pg = Polygon(list(zip(f[0::2], f[1::2])))
+                    tag = r[7] if len(r) > 7 else ''
+                    if pg.area > 480 and r[1] <= 9 and pg.area < 3000:
+                        sur['b'][bi] = ['gym', max(r[1], 9), r[2], st['groof'], 'barrel', f, r[6], tag, st['acc']]
+                    else:
+                        sur['b'][bi] = r[:7] + [tag, st['acc']]
+                    n_retag += 1
+                    continue
+                f = r[5]; pg = Polygon(list(zip(f[0::2], f[1::2])))
+                if pg.area < 70: continue
+                fl = max(1, round(r[1] / 3.2))
+                nm_gym = fl <= 2 and pg.area > 480 and r[1] > 7
+                tag = r[7] if len(r) > 7 else ''
+                if nm_gym: sur['b'][bi] = ['gym', min(max(r[1], 9), 14), st['wall'], st['groof'], 'barrel', f, r[6], tag, st['acc']]
+                else: sur['b'][bi] = ['school', round(fl * 3.8 + 0.2, 1), st['wall'], st['roof'], 'flat', f, r[6], tag, st['acc']]
+                n_retag += 1
+    # 운동장(OSM 운동장이 있으면 그것)
+    pg_rect = None; pg_kind = 'f_sand'
+    for w, (nd, t) in ways.items():
+        if t.get('leisure') in ('pitch', 'track') and nd[0] == nd[-1]:
+            pts = [P(*nodes[n][:2]) for n in nd if n in nodes]
+            if len(pts) < 4: continue
+            pp = Polygon(pts)
+            if not pp.is_valid or pp.area < 800: continue
+            if site.contains(pp.centroid):
+                if pg_rect is None or pp.area > Polygon(pg_rect).area:
+                    pg_rect = [(round(a, 2), round(b, 2)) for a, b in obb(pts)[0]]
+                    pg_kind = 'f_turf' if 'artificial' in (t.get('surface') or '') or t.get('surface') == 'grass' else 'f_sand'
+    if pg_rect is None:
+        pg_rect = playground(site, [Bpoly[k] for k in ks])
+    already = exsite and any(p.intersects(site) for p in sur_has_pg)
+    tk = tkey(site.centroid.x, site.centroid.y)
+    if pg_rect and not already:
+        tiles[tk]['a'].append([pg_kind, flatten(pg_rect)])
+        tiles[tk]['lines'].append(flatten(pg_rect))
+    # 부지 바닥·울타리
+    ring = list(site.exterior.coords)
+    if not exsite:
+        tiles[tk]['a'].insert(0, ['sch', flatten(ring[:-1])])
+    tiles[tk]['fence'].append(flatten(ring))
+    # 부지 가장자리 나무
+    pgp = Polygon(pg_rect).buffer(3) if pg_rect else None
+    inner = site.buffer(-3.5)
+    if not inner.is_empty and inner.geom_type == 'Polygon':
+        L = inner.exterior.length; n = 0; d = rng.uniform(0, 8)
+        while d < L and n < 70:
+            q = inner.exterior.interpolate(d); d += rng.uniform(8, 12)
+            if pgp and pgp.contains(q): continue
+            if any(Bpoly[k].distance(q) < 4 for k in ks): continue
+            if in_ex(q.x, q.y): continue
+            tiles[tk]['t'] += [round(q.x, 1), round(q.y, 1)]; n += 1
+    # 바로 가기 자리: 운동장 가운데 → 가장 큰 학교 건물을 봄
+    main = max(ks, key=lambda k: Bpoly[k].area) if ks else None
+    if pg_rect:
+        sx = sum(q[0] for q in pg_rect) / 4; sy = sum(q[1] for q in pg_rect) / 4
+    else:
+        sx, sy = site.centroid.x, site.centroid.y
+        found = False
+        for clear in (9, 6, 3.5):
+            for rr in range(0, 90, 3):
+                ok = None
+                for a in range(0, 360, 20):
+                    qx, qy = sx + rr * math.cos(math.radians(a)), sy + rr * math.sin(math.radians(a))
+                    if site.buffer(-1.5).contains(Point(qx, qy)) and all(Bpoly[k].distance(Point(qx, qy)) > clear for k in ks): ok = (qx, qy); break
+                if ok: sx, sy = ok; found = True; break
+            if found: break
+    if main is not None:
+        mx, my = Bpoly[main].centroid.x, Bpoly[main].centroid.y
+        # 운동장 쪽에서 건물 앞 22m 지점으로 당겨 섬
+        dd = math.dist((sx, sy), (mx, my))
+        if dd > 45:
+            t = (dd - 40) / dd; sx2, sy2 = sx + (mx - sx) * t, sy + (my - sy) * t
+            if all(Bpoly[k].distance(Point(sx2, sy2)) > 4 for k in ks): sx, sy = sx2, sy2
+        yaw = math.atan2(mx - sx, -(my - sy))
+    else:
+        yaw = 0.0
+    for i in ids:
+        index.append({'i': i, 'n': S[i]['n'], 's': S[i]['s'], 'k': S[i]['k'], 'x': round(C[i][0], 1), 'y': round(C[i][1], 1),
+                      'sp': [round(sx, 1), round(sy, 1), round(yaw, 3)]})
+
+# ── 둘레 건물 ──
+nb = 0
+for k, b in enumerate(B):
+    if k in school_bidx or Bpoly[k] is None: continue
+    cx, cy = b['c']
+    if in_ex(cx, cy): continue
+    if min(math.dist((cx, cy), c) for c in C) > R: continue
+    r = rec_of(b, Bpoly[k])
+    if r: tiles[tkey(cx, cy)]['b'].append(r); nb += 1
+print('neighbour buildings', nb, 'school buildings', len(school_bidx), 'retag', n_retag)
+
+# ── 도로 ──
+HW = {'motorway': 'primary', 'trunk': 'primary', 'primary': 'primary', 'primary_link': 'secondary_link', 'trunk_link': 'secondary_link',
+      'secondary': 'secondary', 'secondary_link': 'secondary_link', 'tertiary': 'tertiary', 'tertiary_link': 'tertiary_link',
+      'unclassified': 'unclassified', 'residential': 'residential', 'living_street': 'living_street', 'service': 'service',
+      'pedestrian': 'pedestrian', 'footway': 'footway', 'cycleway': 'cycleway', 'path': 'path'}
+RW = {'primary': 24, 'secondary': 20, 'tertiary': 15}
+TG = {}
+def tile_box(key):
+    i, j = map(int, key.split('_')); return box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
+covx_prep = COVX
+def lines_of(g):
+    if g.is_empty: return []
+    if g.geom_type == 'LineString': return [g]
+    if hasattr(g, 'geoms'): return [x for gg in g.geoms for x in lines_of(gg)]
+    return []
+def polys_of(g):
+    if g.is_empty: return []
+    if g.geom_type == 'Polygon': return [g]
+    if hasattr(g, 'geoms'): return [x for gg in g.geoms for x in polys_of(gg)]
+    return []
+street = []
+nr = 0
+for w, (nd, t) in ways.items():
+    k = HW.get(t.get('highway'))
+    if not k or t.get('area') == 'yes': continue
+    pts = [P(*nodes[n][:2]) for n in nd if n in nodes]
+    if len(pts) < 2: continue
+    ls = LineString(pts)
+    if not ls.intersects(COVX): continue
+    for part in lines_of(ls.intersection(COVX)):
+        if part.length < 3: continue
+        mx, my = part.interpolate(0.5, normalized=True).coords[0]
+        # 칸 경계로 자르기
+        x0, y0, x1, y1 = part.bounds
+        for i in range(int(math.floor(x0 / TILE)), int(math.floor(x1 / TILE)) + 1):
+            for j in range(int(math.floor(y0 / TILE)), int(math.floor(y1 / TILE)) + 1):
+                key = f'{i}_{j}'
+                for seg in lines_of(part.intersection(tile_box(key))):
+                    if seg.length < 1: continue
+                    tiles[key]['r'].append([k, flatten(seg.simplify(0.3).coords)])
+                    nr += 1
+        if k in RW: street.append((part, RW[k]))
+print('road parts', nr)
+
+# ── 땅 쓰임 ──
+LU = {'residential': 'res', 'commercial': 'com', 'retail': 'com', 'park': 'park', 'garden': 'park', 'grass': 'park', 'cemetery': 'park',
+      'village_green': 'park', 'wood': 'wood', 'forest': 'wood', 'water': 'water', 'parking': 'parking', 'farmland': 'open', 'meadow': 'open',
+      'orchard': 'open', 'allotments': 'open', 'scrub': 'wood', 'playground': 'park'}
+na = 0
+parks = []
+for w, (nd, t) in ways.items():
+    if nd[0] != nd[-1] or len(nd) < 4: continue
+    k = LU.get(t.get('landuse')) or LU.get(t.get('leisure')) or LU.get(t.get('natural')) or (LU['parking'] if t.get('amenity') == 'parking' else None)
+    if not k: continue
+    pts = [P(*nodes[n][:2]) for n in nd if n in nodes]
+    if len(pts) < 4: continue
+    pg = Polygon(pts)
+    if not pg.is_valid: pg = pg.buffer(0)
+    if not pg.intersects(COVX): continue
+    # 학교 부지 안의 놀이터·주차장은 빼고 부지 바닥색이 맡음
+    cl = pg.intersection(COVX)
+    for part in polys_of(cl):
+        if part.area < 20: continue
+        x0, y0, x1, y1 = part.bounds
+        for i in range(int(math.floor(x0 / TILE)), int(math.floor(x1 / TILE)) + 1):
+            for j in range(int(math.floor(y0 / TILE)), int(math.floor(y1 / TILE)) + 1):
+                key = f'{i}_{j}'
+                for pp in polys_of(part.intersection(tile_box(key))):
+                    if pp.area < 20: continue
+                    pp = pp.simplify(0.4)
+                    if pp.is_empty or pp.geom_type != 'Polygon': continue
+                    tiles[key]['a'].append([k, flatten(list(pp.exterior.coords)[:-1])])
+                    na += 1
+                    if k in ('park', 'wood'): parks.append((k, pp))
+print('areas', na)
+
+# ── 나무: 큰길 가로수 + 공원·숲 ──
+def near_bld(x, y, d):
+    for k in blds_near(x - d, y - d, x + d, y + d):
+        if Bpoly[k] is not None and Bpoly[k].distance(Point(x, y)) < d: return True
+    return False
+nt = 0
+for part, w in street:
+    L = part.length; d = random.uniform(0, 10)
+    while d < L:
+        a = part.interpolate(d); b = part.interpolate(min(L, d + 1))
+        dx, dy = b.x - a.x, b.y - a.y; l = math.hypot(dx, dy) or 1
+        for sd in (-1, 1):
+            x, y = a.x - dy / l * sd * (w / 2 + 1.8), a.y + dx / l * sd * (w / 2 + 1.8)
+            if not COVX.contains(Point(x, y)) or near_bld(x, y, 2.5): continue
+            tiles[tkey(x, y)]['t'] += [round(x, 1), round(y, 1)]; nt += 1
+        d += random.uniform(9, 13)
+for k, pp in parks:
+    dens = 70 if k == 'wood' else 140
+    n = min(int(pp.area / dens), 400)
+    x0, y0, x1, y1 = pp.bounds
+    for _ in range(n * 2):
+        if n <= 0: break
+        x, y = random.uniform(x0, x1), random.uniform(y0, y1)
+        if not pp.contains(Point(x, y)) or near_bld(x, y, 3): continue
+        tiles[tkey(x, y)]['t'] += [round(x, 1), round(y, 1)]; nt += 1; n -= 1
+print('trees', nt)
+
+# ── 쓰기 ──
+os.makedirs(OUT_TILES, exist_ok=True)
+for f in os.listdir(OUT_TILES): os.remove(os.path.join(OUT_TILES, f))
+tot = 0
+for key, d in tiles.items():
+    d = {k: v for k, v in d.items() if v}
+    if not d: continue
+    s2 = json.dumps(d, ensure_ascii=False, separators=(',', ':'))
+    open(os.path.join(OUT_TILES, key + '.json'), 'w').write(s2); tot += len(s2)
+index.sort(key=lambda o: o['i'])
+json.dump({'R': R, 'tile': TILE, 'tiles': sorted(k for k, d in tiles.items() if any(d.values())), 's': index},
+          open(OUT_INDEX, 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump(sur, open(SUR, 'w'), ensure_ascii=False, separators=(',', ':'))
+print('tiles', len(tiles), 'bytes', tot, 'schools', len(index))

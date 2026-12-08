@@ -485,12 +485,12 @@ signs += [
     sg(E121s, 0.3, cut - 0.3, 3.35, 4.45, 0.42, t='양평해장국&감자탕', bg='#d23a2c', fg='#ffffff', font=900),
     sg(E121s, cut + 0.8, L1 - 0.5, 4.2, 6.8, 0.06, t='두거리우신탕', bg='#2b2d30', fg='#ffffff', font=900),
 ]
-# 도교육청 별관 서쪽 면 현수막(로드뷰: 파란 바탕 「3년 연속 최우수교육청 선정」)
+# 도교육청 별관 서쪽 면 현수막(로드뷰: 파란 바탕 「4년 연속 최우수교육청 선정」)
 QA, QD = (-46.0, -63.0), (-31.0, -101.0)
 Lq = math.dist(QA, QD); uxq, uyq = (QD[0] - QA[0]) / Lq, (QD[1] - QA[1]) / Lq; nq = (-uyq, uxq)
 if nq[0] > 0: nq = (-nq[0], -nq[1])
 E_annex = (0, QA, QD, Lq, uxq, uyq, nq[0], nq[1], 0)
-signs.append(sg(E_annex, Lq * 0.3, Lq * 0.62, 9.5, 17.5, 0.12, t='3년 연속 최우수교육청 선정', bg='#1f5fc0', fg='#ffffff', hl='#ffd42a', font=900, vert=False))
+signs.append(sg(E_annex, Lq * 0.3, Lq * 0.62, 9.5, 17.5, 0.12, t='4년 연속 최우수교육청 선정', bg='#1f5fc0', fg='#ffffff', hl='#ffd42a', font=900, vert=False))
 signs += [
     sg(E95n, E95n[3] * 0.05, E95n[3] * 0.85, 4.6 + 3.6 * 7 - 1.2, 4.6 + 3.6 * 7 + 0.4, 0.2, t='우주메디웰의원', bg='', fg='#ffffff', stroke='#1f3a6a', font=900),
     sg(E95n, E95n[3] * 0.05, E95n[3] * 0.85, 4.6 + 3.6 * 6 - 0.2, 4.6 + 3.6 * 6 + 0.6, 0.2, t='통증·혈관·비만·기능의학 클리닉', bg='', fg='#ffffff', stroke='#1f3a6a', font=800),
@@ -520,17 +520,17 @@ signs += [
     sg(E106s, E106s[3] * 0.1, E106s[3] * 0.55, 10.0, 15.0, 0.15, t='허리 관절은 효천한방병원', bg='#1f2f6a', fg='#ffffff', font=900),
     sg(E106s, E106s[3] * 0.1, E106s[3] * 0.3, 22.2 + 0.9, 22.2 + 2.1, 0.1, t='cafe', bg='', fg='#ffffff', stroke='#3a3f46', font=700),
 ]
-# 도교육청 본관 북쪽 면 서쪽 끝 세로 현수막(로드뷰: 파란 바탕 「3년 연속 최우수교육청 선정」)
+# 도교육청 본관 북쪽 면 서쪽 끝 세로 현수막(로드뷰: 파란 바탕 「4년 연속 최우수교육청 선정」)
 QA2, QB2 = (-42.6, -17.7), (4.0, 8.1)
 Lr = math.dist(QA2, QB2); uxr, uyr = (QB2[0] - QA2[0]) / Lr, (QB2[1] - QA2[1]) / Lr
 nr = (-uyr, uxr)
 if nr[1] < 0: nr = (-nr[0], -nr[1])
 E_hqn = (0, QA2, QB2, Lr, uxr, uyr, nr[0], nr[1], 0)
-for k, (txt, col) in enumerate([('3년 연속', '#ffd42a'), ('최우수', '#ffffff'), ('교육청', '#ffffff'), ('선정', '#ffffff')]):
+for k, (txt, col) in enumerate([('4년 연속', '#ffd42a'), ('최우수', '#ffffff'), ('교육청', '#ffffff'), ('선정', '#ffffff')]):
     z1 = 32.5 - k * 4.4
     signs.append(sg(E_hqn, Lr * 0.03, Lr * 0.19, z1 - 4.4, z1, 0.75, t=txt, bg='#1f4fb0', fg=col, font=900))
 # 글씨는 도교육청 현수막만 남기고, 상가·업체 간판은 글씨 없이 바탕 판만(상호·전화번호를 넣지 않음)
-PUBLIC_T = ('3년 연속 최우수교육청 선정', '3년 연속', '최우수', '교육청', '선정')
+PUBLIC_T = ('4년 연속 최우수교육청 선정', '4년 연속', '최우수', '교육청', '선정')
 for sg_ in signs:
     if sg_['t'] not in PUBLIC_T: sg_['t'] = ''
 signs = [sg_ for sg_ in signs if sg_['t'] or sg_['bg']]

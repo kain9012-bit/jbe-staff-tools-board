@@ -684,10 +684,14 @@ function barkMaterial(pineBark = false) {
  * detail 2: 가까이 보는 나무(잎 카드 많음), 1: 먼 동네 나무
  * pineK: 소나무 비율
  */
+const TREE_KINDS = new Map<string, TreeGeo[]>();
 export function plantTrees(parent: THREE.Object3D, spots: number[][], o: { seed: number; detail: number; shadows: boolean; scale?: [number, number]; pineK?: number }) {
   const r = rng(o.seed);
   const cards = o.detail >= 2 ? 250 : 115;
-  const kinds: TreeGeo[] = [broadleaf(o.seed + 1, cards, false), broadleaf(o.seed + 7, cards, true), broadleaf(o.seed + 13, cards, false), pine(o.seed + 21, Math.round(cards * 0.8))];
+  // 나무 모양은 같은 씨앗이면 한 번만 만듦(학교 동네 칸을 불러올 때마다 다시 만들지 않게)
+  const kk = o.seed + '_' + cards;
+  let kinds = TREE_KINDS.get(kk);
+  if (!kinds) TREE_KINDS.set(kk, (kinds = [broadleaf(o.seed + 1, cards, false), broadleaf(o.seed + 7, cards, true), broadleaf(o.seed + 13, cards, false), pine(o.seed + 21, Math.round(cards * 0.8))]));
   const pineK = o.pineK ?? 0.12;
   const buckets: number[][] = kinds.map(() => []);
   spots.forEach((_, i) => buckets[r() < pineK ? 3 : Math.floor(r() * 3)].push(i));
@@ -867,7 +871,7 @@ function textTex(t: string, bg: string, fg: string, weight = 800, stroke?: strin
     g2.font = `${weight} ${fs}px ${FAM}`;
     while (g2.measureText(t).width > c.width * 0.92 && fs > 10) g2.font = `${weight} ${(fs -= 2)}px ${FAM}`;
     if (hl) {
-      // 앞 숫자 강조(예: '3년 연속')
+      // 앞 숫자 강조(예: '4년 연속')
       const sp = t.indexOf(' ', t.indexOf(' ') + 1);
       const a2 = t.slice(0, sp), b2 = t.slice(sp);
       const wa = g2.measureText(a2).width, wb = g2.measureText(b2).width, x0 = (c.width - wa - wb) / 2;

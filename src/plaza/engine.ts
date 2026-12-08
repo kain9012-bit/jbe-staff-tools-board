@@ -13,6 +13,7 @@ import { makeFame, ledTopTex, type FameData } from './fame';
 import { bubble, disposeSprite, lookOpt, makeCrowd, nameTag, playEmote, textSprite, type Emote, type Look } from './crowd';
 import { makeLobby, type Lobby } from './lobby';
 import { makeJJ } from './jj';
+import { makeSchools } from './schools';
 import { makeSky, makeEnv, makePost, grassMaterial, paverTex, flagTex, plantTrees, worldGrain, TREE_T } from './look';
 
 export interface PlazaTool {
@@ -281,6 +282,9 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   });
   /* 전주교육지원청 동네(실제 자리: 동쪽 3.1km·북쪽 2.9km) — 「바로 가기」로 이동 */
   const JJ = makeJJ(scene, { shadows: high, onLoad: () => applyHour(hourShown) });
+  /* 전주 시내 학교 154곳과 둘레 동네 — 가까이 가면 400m 칸씩 불러옴(「학교 바로 가기」로 이동) */
+  const SCH = makeSchools(scene, { shadows: high, low: !high });
+  let schT = 0;
   /** 걸어 다닐 수 있는 범위(본관 중심 반지름, m) — 넣어 둔 동네 전체 */
   const WALK_R = 620;
   const flat = (poly: number[][], mat: THREE.Material, y: number, uvSize = 0) => {
@@ -978,7 +982,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       const dx = out.pos.x - look.x, dy = out.pos.y - look.y, dz = out.pos.z - look.z;
       for (let i = 2; i <= 18; i++) {
         const k = i / 18;
-        if (SUR.solidAt(look.x + dx * k, -(look.z + dz * k), look.y + dy * k)) {
+        if (SUR.solidAt(look.x + dx * k, -(look.z + dz * k), look.y + dy * k) || SCH.solidAt(look.x + dx * k, -(look.z + dz * k), look.y + dy * k)) {
           const kk = Math.max(0.12, k - 0.08);
           out.pos.set(look.x + dx * kk, look.y + dy * kk, look.z + dz * kk);
           break;
@@ -1289,6 +1293,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     });
     SUR.setDark(dark);
     JJ.setDark(dark);
+    SCH.setDark(dark);
     for (const m of doorGlow) m.color.copy(C3('#2a1c12', '#ffc070', dark));
     for (const m of bulbs) m.color.copy(m.userData.base).multiplyScalar(0.35 + 0.9 * dark);
     for (const m of signs) m.color.copy(C3('#f4f1ea', '#d8c3a0', dark));
@@ -1346,7 +1351,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     if (SUR.inBuilding(p[0], p[1], RAD) || SUR.inWater(p[0], p[1])) return true;
     if (FAME && Math.hypot(p[0] - CS[0], p[1] - CS[1]) < 4.75 + RAD) return true; // 명예의 전당 단
     if (JJ.near(p[0], p[1])) return JJ.inBuilding(p[0], p[1], RAD);
-    if (Math.hypot(p[0], p[1]) > WALK_R) return true;
+    if (Math.hypot(p[0], p[1]) > WALK_R) return SCH.near(p[0], p[1]) ? SCH.inBuilding(p[0], p[1], RAD) : true;
     for (const c of canopyCols) if (Math.hypot(x - c.x, z - c.z) < 0.25 + RAD) return true;
     for (const t of TENTS) {
       {
@@ -1959,6 +1964,30 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       cam.t = 1;
     });
   }
+  /** 학교 운동장(또는 부지 안)으로 이동 — 건물을 바라봄 */
+  function goSchool(i: number) {
+    const s = SCH.list.find((o) => o.i === i);
+    if (!s || world === 'in') return;
+    if (talking !== -1) endTalk(true);
+    if (cam.mode === 'intro') skipIntro();
+    fadeSwap(() => {
+      SCH.update(s.sp[0], s.sp[1]);
+      P.pos.copy(W(s.sp[0], s.sp[1]));
+      P.target = null;
+      P.path = [];
+      P.yaw = s.sp[2];
+      cam.yaw = P.yaw + Math.PI;
+      cam.pitch = 0.3;
+      cam.dist = 18;
+      ground.position.set(Math.round(P.pos.x / 100) * 100, 0, Math.round(P.pos.z / 100) * 100);
+      placeSun();
+      const fp = followPose();
+      cam.pos.copy(fp.pos);
+      cam.look.copy(fp.look);
+      cam.mode = 'follow';
+      cam.t = 1;
+    });
+  }
   function skipIntro() {
     if (cam.mode !== 'intro') return;
     const fp = followPose();
@@ -2056,6 +2085,15 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     me.root.position.copy(P.pos);
     me.root.rotation.y = P.yaw;
     if (high && world === 'out') placeSun();
+    if (world === 'out') {
+      // 바닥 판은 나를 따라옴(무늬는 세계 좌표라 티 나지 않음) — 멀리 있는 학교에서도 땅이 있게
+      ground.position.set(Math.round(P.pos.x / 100) * 100, 0, Math.round(P.pos.z / 100) * 100);
+      schT -= dt;
+      if (schT <= 0) {
+        schT = 0.5;
+        SCH.update(P.pos.x, -P.pos.z);
+      }
+    }
     animChibi(me, dt, t, P.speed);
     FAME?.update(t, lastDarkK);
     if (ledMat && ledTop && ledSlogan) {
@@ -2416,6 +2454,9 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     goLobby,
     goHome,
     goJJ,
+    /** 전주 시내 학교 목록(이름·종류) */
+    schools: () => SCH.list.map((s) => ({ i: s.i, n: s.n, s: s.s, k: s.k })),
+    goSchool,
     /** 광장 중심(부스 마당)에서 떨어진 거리(m) */
     away: () => (world === 'out' ? Math.hypot(P.pos.x - start.x, P.pos.z - start.z) : 0),
     talkDesk: () => world === 'in' && startTalk(DESK),

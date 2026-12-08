@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { flushSync } from 'react-dom';
 import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Building2, ChevronDown, Search, ExternalLink, Footprints, LayoutGrid, Maximize2, Minimize2, Moon, Sun, Clock3, X, Pencil, Shuffle, Users, Check, Home, Trophy, School } from 'lucide-react';
 import { allTools, splitAuthor, type Model } from '../lib/stats';
+import schIdx from '../plaza/schools.json';
 import { KEYWORD_CHIPS, chipFields, chipMatcher } from '../lib/keywords';
 import { summaryOf, summaryText, type ToolSummary } from '../lib/summaries';
 import { matcher } from '../lib/search';
@@ -246,6 +247,12 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
   const [focusKind, setFocusKind] = useState<'card' | 'book'>('card');
   const [from, setFrom] = useState<Rect | null>(null);
   const [listOpen, setListOpen] = useState(false);
+  const [schQ, setSchQ] = useState('');
+  const schList = useMemo(() => {
+    const q = schQ.replace(/\s/g, '');
+    const all = (schIdx as unknown as { s: { i: number; n: string; s: string; k: string }[] }).s;
+    return q ? all.filter((o) => o.n.includes(q) || o.s.includes(q)) : all;
+  }, [schQ]);
   const [help, setHelp] = useState(() => !(window.matchMedia?.('(pointer: coarse)').matches ?? false));
   const [full, setFull] = useState(false);
   const [h, setH] = useState<number | null>(null);
@@ -744,6 +751,36 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
                   </button>
                 </li>
               ))}
+              <li className="mt-1.5 border-t border-white/15 px-2 pt-2">
+                <div className="mb-1 flex items-center gap-2 text-[13px] font-bold">
+                  <School className="h-4 w-4 shrink-0 text-[#9be6ff]" aria-hidden="true" />
+                  전주 학교 {(schIdx as unknown as { s: unknown[] }).s.length}곳
+                </div>
+                <input
+                  value={schQ}
+                  onChange={(e) => setSchQ(e.target.value)}
+                  placeholder="학교 이름 (예: 전주고, 인후초)"
+                  aria-label="학교 이름으로 찾기"
+                  className="w-full rounded-md bg-white/10 px-2 py-1 text-[13px] outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-[#9be6ff]"
+                />
+              </li>
+              {schList.map((o) => (
+                <li key={'sch' + o.i}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      eng.current?.goSchool(o.i);
+                      if (touch) setListOpen(false);
+                    }}
+                    disabled={world === 'in'}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"
+                  >
+                    <span className="w-7 shrink-0 text-center text-[11px] text-[#9be6ff]">{o.k}</span>
+                    <span className="truncate">{o.n}</span>
+                  </button>
+                </li>
+              ))}
+              {!schList.length && <li className="px-2 py-1 text-[12px] text-white/60">찾는 학교가 없습니다.</li>}
             </ul>
           )}
         </div>
