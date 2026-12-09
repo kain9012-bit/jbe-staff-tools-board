@@ -11,7 +11,8 @@ import idx from './schools.json';
 import cityIdx from './city.json';
 import { makeTileSet } from './tiles';
 
-export type SchoolInfo = { i: number; n: string; s: string; k: string; x: number; y: number; sp: [number, number, number] };
+/** sp: 걷기 도착(정문 안쪽, 본관 정면을 봄) [x, y, yaw] · dr: 드론 도착 [x, y, 높이, yaw, pitch] · gate: 정문 */
+export type SchoolInfo = { i: number; n: string; s: string; k: string; x: number; y: number; sp: [number, number, number]; dr?: number[]; gate?: number[] };
 const IDX = idx as unknown as { R: number; tile: number; tiles: string[]; s: SchoolInfo[] };
 const CITY = cityIdx as unknown as { tile: number; tiles: string[] };
 

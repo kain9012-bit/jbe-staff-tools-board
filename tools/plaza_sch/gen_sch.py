@@ -147,7 +147,10 @@ def rec_of(b, pg, school=None):
         st = school
         if A < 70:   # 경비실·창고
             return ['other', 3.2 if fl <= 1 else fl * 3.1, '#e3ded2', '#8f9499', 'flat', flat, ob]
-        gym = any(k in nm for k in ('강당', '체육관', '다목적')) or u == '13000' or (fl == 1 and A > 480 and (hv > 7 or hv == 0) and '급식' not in nm)
+        # 강당·체육관: 이름·용도로, 아니면 1층짜리 480~2,200㎡ 큰 동
+        gym = any(k in nm for k in ('강당', '체육관', '다목적')) or u == '13000' or (fl == 1 and 480 < A < 2200 and (hv > 7 or hv == 0) and '급식' not in nm)
+        # 2,500㎡ 넘는 큰 동인데 층수가 없거나 1층이면 VWorld 층수 자료가 틀린 것(한들초·온빛초 등) → 학교 흔한 4층으로 어림
+        if not gym and A > 2500 and fl <= 1: fl = 4
         if gym:
             h = max(8.5, min(hv, 14)) if hv > 6 else 10.5
             return ['gym', round(h, 1), st['wall'], st['groof'], 'barrel', flat, ob, '', st['acc']]
@@ -213,13 +216,19 @@ def playground(site, bl):
     rect = affinity.rotate(rect, ang, origin=(cx, cy))
     return [(round(x, 2), round(y, 2)) for x, y in list(rect.exterior.coords)[:-1]]
 
+def lines_of_(g):
+    if g.is_empty: return []
+    if g.geom_type == 'LineString': return [g]
+    if hasattr(g, 'geoms'): return [x for gg in g.geoms for x in lines_of_(gg)]
+    return []
 def flatten(pts): return [v for q in pts for v in (round(q[0], 2), round(q[1], 2))]
 
-tiles = collections.defaultdict(lambda: {'b': [], 'r': [], 'a': [], 't': [], 'lines': [], 'fence': []})
+tiles = collections.defaultdict(lambda: {'b': [], 'r': [], 'a': [], 't': [], 'lines': [], 'fence': [], 'signs': []})
 def tkey(x, y): return f'{int(math.floor(x / TILE))}_{int(math.floor(y / TILE))}'
 
 school_bidx = set()
 index = []
+nosign = []
 sur = json.load(open(SUR))
 # 이미 있는 동네 건물의 중심
 def cen(f): return (sum(f[0::2]) / (len(f) // 2), sum(f[1::2]) / (len(f) // 2))
@@ -285,22 +294,6 @@ for ids, site in SITES:
     if pg_rect and not already:
         tiles[tk]['a'].append([pg_kind, flatten(pg_rect)])
         tiles[tk]['lines'].append(flatten(pg_rect))
-    # 부지 바닥·울타리
-    ring = list(site.exterior.coords)
-    if not exsite:
-        tiles[tk]['a'].insert(0, ['sch', flatten(ring[:-1])])
-    tiles[tk]['fence'].append(flatten(ring))
-    # 부지 가장자리 나무
-    pgp = Polygon(pg_rect).buffer(3) if pg_rect else None
-    inner = site.buffer(-3.5)
-    if not inner.is_empty and inner.geom_type == 'Polygon':
-        L = inner.exterior.length; n = 0; d = rng.uniform(0, 8)
-        while d < L and n < 70:
-            q = inner.exterior.interpolate(d); d += rng.uniform(8, 12)
-            if pgp and pgp.contains(q): continue
-            if any(Bpoly[k].distance(q) < 4 for k in ks): continue
-            if in_ex_tree(q.x, q.y): continue
-            tiles[tk]['t'] += [round(q.x, 1), round(q.y, 1)]; n += 1
     # 바로 가기 자리: 운동장 가운데 → 가장 큰 학교 건물을 봄
     main = max(ks, key=lambda k: Bpoly[k].area) if ks else None
     if pg_rect:
@@ -326,9 +319,122 @@ for ids, site in SITES:
         yaw = math.atan2(mx - sx, -(my - sy))
     else:
         yaw = 0.0
+    # ── 정문·본관 정면·학교 이름 간판 ──
+    #  정문: 청사 3D 지도 schools.js 의 g(VWorld 진출입시설) → 부지 경계에 붙임
+    #  본관: 화면에 그리는 학교 건물(강당 빼고) 중 크고 그 학교 자리에 가까운 동
+    #  정면: 본관 벽 가운데 정문 쪽을 가장 잘 보는 면(정문 자료가 없으면 청사 3D 지도가 어림한 정면 f.n)
+    if exsite:
+        rend = [r for r in sur['b'] if r[0] == 'school' and site.contains(Point(cen(r[5])))]
+    else:
+        rend = [r for k, r in sb if r[0] == 'school']
+    sign_ok = bool(rend)
+    if not rend: rend = [r for k, r in sb if r[0] == 'school']
+    used = set()
+    gates_here = []
     for i in ids:
-        index.append({'i': i, 'n': S[i]['n'], 's': S[i]['s'], 'k': S[i]['k'], 'x': round(C[i][0], 1), 'y': round(C[i][1], 1),
-                      'sp': [round(sx, 1), round(sy, 1), round(yaw, 3)]})
+        sc = S[i]
+        G = P(*sc['g']) if sc.get('g') else None
+        if G is not None:
+            q = site.exterior.interpolate(site.exterior.project(Point(G)))
+            if math.dist((q.x, q.y), G) < 60: G = (q.x, q.y)
+        fn_ = sc.get('f', {}).get('n') if sc.get('f') else None
+        best = None
+        cands = sorted(rend, key=lambda r: -Polygon(list(zip(r[5][0::2], r[5][1::2]))).area / (1 + math.dist(cen(r[5]), C[i]) / 60))[:3]
+        for rank, r in enumerate(cands):
+            f = r[5]; pts = list(zip(f[0::2], f[1::2]))
+            if Polygon(pts).exterior.is_ccw is False: pts = pts[::-1]
+            for e in range(len(pts)):
+                a, b = pts[e], pts[(e + 1) % len(pts)]
+                L = math.dist(a, b)
+                if L < 8: continue
+                nx, ny = (b[1] - a[1]) / L, -(b[0] - a[0]) / L
+                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                if G is not None:
+                    dx, dy = G[0] - mx, G[1] - my; d = math.hypot(dx, dy) or 1
+                    sc_ = (nx * dx + ny * dy) / d
+                elif fn_:
+                    sc_ = nx * fn_[0] + ny * fn_[1]
+                else:
+                    sc_ = -ny
+                score = sc_ * min(L, 40) * (1.0 if rank == 0 else 0.55)
+                key = (tuple(f[:4]), e)
+                if key in used: continue
+                if best is None or score > best[0]: best = (score, r, a, b, (nx, ny), (mx, my), L, key)
+        if best is None:
+            index.append({'i': i, 'n': sc['n'], 's': sc['s'], 'k': sc['k'], 'x': round(C[i][0], 1), 'y': round(C[i][1], 1),
+                          'sp': [round(sx, 1), round(sy, 1), round(yaw, 3)]})
+            continue
+        _, r, a, b, (nx, ny), (mx, my), L, key = best
+        used.add(key)
+        h = r[1]
+        if G is None:
+            # 정면에서 바깥으로 나가 부지 경계와 만나는 곳을 정문으로 어림
+            ray = LineString([(mx + nx * 1, my + ny * 1), (mx + nx * 400, my + ny * 400)])
+            hit = ray.intersection(site.exterior)
+            pts_ = [hit] if hit.geom_type == 'Point' else list(getattr(hit, 'geoms', []))
+            G = min(((p.x, p.y) for p in pts_), key=lambda p: math.dist(p, (mx, my)), default=(mx + nx * 30, my + ny * 30))
+        # 걷기: 정문 안쪽 4m(막히면 더 안쪽)에서 본관 정면을 봄
+        ux, uy = mx - G[0], my - G[1]; d = math.hypot(ux, uy) or 1; ux /= d; uy /= d
+        wx, wy = G[0] + ux * 4, G[1] + uy * 4
+        for step in (4, 7, 10, 14, 19, 25):
+            qx, qy = G[0] + ux * step, G[1] + uy * step
+            if all(Bpoly[k].distance(Point(qx, qy)) > 2.5 for k in ks if Bpoly[k] is not None):
+                wx, wy = qx, qy; break
+        wyaw = math.atan2(mx - wx, -(my - wy))
+        # 드론: 정문 쪽 하늘에서 정면(간판)을 내려다봄 — 정면 바깥 방향과 정문 방향 사이, 간판이 가려지지 않게 정면 쪽으로 기울임
+        gx_, gy_ = -ux, -uy                      # 정면 가운데 → 정문
+        vx, vy = nx + gx_ * 0.7, ny + gy_ * 0.7
+        vl = math.hypot(vx, vy) or 1; vx /= vl; vy /= vl
+        if vx * nx + vy * ny < 0.6:
+            vx, vy = nx * 0.8 + vx * 0.2, ny * 0.8 + vy * 0.2; vl = math.hypot(vx, vy) or 1; vx /= vl; vy /= vl
+        Df = min(140, max(h * 2.6, 0.7 * len(sc['n']) * 2.4 * 1.6, 55))
+        ox, oy = mx + vx * Df, my + vy * Df
+        alt = round(max(28, h * 0.9 + 14), 1)
+        ax, az = (mx - ox), -(my - oy); al = math.hypot(ax, az) or 1
+        dyaw = math.atan2(-ax / al, -az / al)
+        dpitch = math.atan2(alt - h * 0.55, Df)
+        o = {'i': i, 'n': sc['n'], 's': sc['s'], 'k': sc['k'], 'x': round(C[i][0], 1), 'y': round(C[i][1], 1),
+             'sp': [round(wx, 1), round(wy, 1), round(wyaw, 3)], 'dr': [round(ox, 1), round(oy, 1), alt, round(dyaw, 3), round(dpitch, 3)],
+             'gate': [round(G[0], 1), round(G[1], 1)]}
+        index.append(o)
+        gates_here.append(G)
+        # 간판: 본관 정면 꼭대기 아래, 글자만(남색 + 흰 테두리)
+        if sign_ok:
+            n = len(sc['n'])
+            # 글자 높이 ≈ 판 높이의 0.62, 한 글자 너비 ≈ 글자 높이 → 판 너비 ≈ 0.7·글자 수·판 높이
+            sh = max(1.3, min(2.8, (L * 0.8 - 0.3) / (0.7 * n)))
+            sw = 0.7 * n * sh + 0.3
+            dx_, dy_ = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            off = 0.18
+            p0 = [round(mx - dx_ * sw / 2 + nx * off, 2), round(my - dy_ * sw / 2 + ny * off, 2)]
+            p1 = [round(mx + dx_ * sw / 2 + nx * off, 2), round(my + dy_ * sw / 2 + ny * off, 2)]
+            z1 = h - 0.15
+            tiles[tk].setdefault('signs', []).append({'p0': p0, 'p1': p1, 'z0': round(z1 - sh, 2), 'z1': round(z1, 2), 'n': [round(nx, 3), round(ny, 3)],
+                                                      't': sc['n'], 'bg': '', 'fg': '#123a7a', 'stroke': '#ffffff', 'font': 900})
+        else:
+            nosign.append(sc['n'])
+    # 부지 바닥·울타리
+    ring = list(site.exterior.coords)
+    if not exsite:
+        tiles[tk]['a'].insert(0, ['sch', flatten(ring[:-1])])
+    # 울타리: 정문 자리(양옆 5m)는 비움
+    fl = LineString(ring)
+    for gx_, gy_ in gates_here:
+        fl = fl.difference(Point(gx_, gy_).buffer(5.0, 12))
+    for part in (lines_of_(fl)):
+        if part.length > 1: tiles[tk]['fence'].append(flatten(list(part.coords)))
+    # 부지 가장자리 나무
+    pgp = Polygon(pg_rect).buffer(3) if pg_rect else None
+    inner = site.buffer(-3.5)
+    if not inner.is_empty and inner.geom_type == 'Polygon':
+        L = inner.exterior.length; n = 0; d = rng.uniform(0, 8)
+        while d < L and n < 70:
+            q = inner.exterior.interpolate(d); d += rng.uniform(8, 12)
+            if pgp and pgp.contains(q): continue
+            if any(Bpoly[k].distance(q) < 4 for k in ks): continue
+            if in_ex_tree(q.x, q.y): continue
+            if any(math.dist((q.x, q.y), g_) < 16 for g_ in gates_here): continue   # 정문 앞은 트임
+            tiles[tk]['t'] += [round(q.x, 1), round(q.y, 1)]; n += 1
 
 # ── 둘레 건물 ──
 nb = 0
@@ -339,6 +445,7 @@ for k, b in enumerate(B):
     if min(math.dist((cx, cy), c) for c in C) > R: continue
     r = rec_of(b, Bpoly[k])
     if r: tiles[tkey(cx, cy)]['b'].append(r); nb += 1
+print('no sign', nosign)
 print('neighbour buildings', nb, 'school buildings', len(school_bidx), 'retag', n_retag)
 
 # ── 도로 ──

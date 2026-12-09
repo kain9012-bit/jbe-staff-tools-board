@@ -1992,17 +1992,18 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     fly: null as null | { a: THREE.Vector3; b: THREE.Vector3; yaw0: number; yaw1: number; p0: number; p1: number; peak: number; t: number; dur: number; name: string },
   };
   /** 드론으로 (x, y)(도교육청 원점, 북쪽 +) 앞 하늘까지 날아감 */
-  function droneFlyTo(x: number, y: number, name: string) {
+  function droneFlyTo(x: number, y: number, name: string, pose?: number[]) {
     const tx = x, tz = -y;
     const dx = tx - drone.pos.x, dz = tz - drone.pos.z, d = Math.hypot(dx, dz) || 1;
     // 지금 있는 쪽에서 다가가 목적지 앞 160m, 높이 120m에서 내려다봄
+    // pose([x, y, 높이, yaw, pitch])가 있으면 그 자리(학교: 정문 쪽 하늘에서 본관 정면을 봄)
     const ux = dx / d, uz = dz / d;
     const back = Math.min(160, d * 0.8);
-    const b = V(tx - ux * back, 120, tz - uz * back);
-    const yaw1 = Math.atan2(-ux, -uz);
+    const b = pose ? V(pose[0], pose[2], -pose[1]) : V(tx - ux * back, 120, tz - uz * back);
+    const yaw1 = pose ? pose[3] : Math.atan2(-ux, -uz);
     const dist = Math.hypot(b.x - drone.pos.x, b.z - drone.pos.z);
     drone.fly = {
-      a: drone.pos.clone(), b, yaw0: drone.yaw, yaw1, p0: drone.pitch, p1: Math.atan2(120, back),
+      a: drone.pos.clone(), b, yaw0: drone.yaw, yaw1, p0: drone.pitch, p1: pose ? pose[4] : Math.atan2(120, back),
       peak: Math.max(0, 140 + Math.min(dist * 0.05, 220) - Math.max(drone.pos.y, 120)),
       t: 0, dur: clamp(3 + dist / 900, 3, 11), name,
     };
@@ -2081,7 +2082,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   function goSchool(i: number) {
     const s = SCH.list.find((o) => o.i === i);
     if (!s || world === 'in' || fading || schWait) return;
-    if (cam.mode === 'drone') return droneFlyTo(s.x, s.y, s.n);
+    if (cam.mode === 'drone') return droneFlyTo(s.x, s.y, s.n, s.dr);
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
     // 학교 둘레 칸을 먼저 다 불러온 뒤 옮김(빈 땅이 잠깐 보이지 않게)
@@ -2112,8 +2113,9 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       P.path = [];
       P.yaw = s.sp[2];
       cam.yaw = P.yaw + Math.PI;
-      cam.pitch = 0.3;
-      cam.dist = 18;
+      // 정문: 낮게 뒤에서 — 앞쪽 본관 정면과 이름 간판이 보이게
+      cam.pitch = s.gate ? 0.1 : 0.3;
+      cam.dist = s.gate ? 10 : 18;
       ground.position.set(Math.round(P.pos.x / 100) * 100, 0, Math.round(P.pos.z / 100) * 100);
       placeSun();
       const fp = followPose();

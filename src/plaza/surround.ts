@@ -33,6 +33,8 @@ export type AreaData = {
   lines?: number[][];
   /** 학교 울타리(선) */
   fence?: number[][];
+  /** 학교 이름 간판(본관 정면) */
+  signs?: SignSpec[];
 };
 const D0 = data as unknown as AreaData;
 
@@ -996,6 +998,14 @@ export function buildArea(parent: THREE.Object3D, D: AreaData, opt: { shadows: b
     }
   }
 
+  /* 학교 이름 간판 */
+  if (D.signs?.length) {
+    const n0 = group.children.length;
+    addSigns(group, D.signs, nightMats as THREE.MeshStandardMaterial[]);
+    // 칸을 내릴 때 간판 글자 그림도 지움
+    for (let k = n0; k < group.children.length; k++) group.children[k].userData.own = true;
+  }
+
   /* 학교 울타리 */
   if (D.fence?.length) {
     const P: number[] = [], U: number[] = [];
@@ -1096,7 +1106,15 @@ export function buildArea(parent: THREE.Object3D, D: AreaData, opt: { shadows: b
       group.traverse((o) => {
         const im = o as THREE.InstancedMesh;
         if (im.isInstancedMesh) im.dispose();
-        else if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose();
+        else if ((o as THREE.Mesh).isMesh) {
+          const m = o as THREE.Mesh;
+          m.geometry.dispose();
+          if (o.userData.own) {
+            const mt = m.material as THREE.MeshStandardMaterial;
+            mt.map?.dispose();
+            mt.dispose();
+          }
+        }
       });
     },
     /** 밤: 창에 불 */
