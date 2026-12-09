@@ -38,6 +38,7 @@ export type Ev =
   | { type: 'chief'; quote: string }
   | { type: 'talk'; tent: number | 'desk' | null }
   | { type: 'world'; world: 'out' | 'in' }
+  | { type: 'drone'; on: boolean; alt?: number; landed?: boolean }
   | { type: 'focus'; rect: { x: number; y: number; w: number; h: number } | null; kind?: 'card' | 'book'; from?: { x: number; y: number; w: number; h: number } }
   | { type: 'page'; page: number; pages: number; cards: PlazaTool[] }
   | { type: 'hover'; tool: PlazaTool | null }
@@ -967,7 +968,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     dist: narrow ? 15 : 13,
     pos: V(),
     look: V(),
-    mode: 'intro' as 'intro' | 'follow' | 'talk' | 'holo',
+    mode: 'intro' as 'intro' | 'follow' | 'talk' | 'holo' | 'drone',
     t: 0,
     from: { pos: V(), look: V() },
     to: { pos: V(), look: V() },
@@ -1585,7 +1586,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
         return;
       }
     }
-    down = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch, id: e.pointerId };
+    down = cam.mode === 'drone' ? { x: e.clientX, y: e.clientY, yaw: drone.yaw, pitch: drone.pitch, id: e.pointerId } : { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch, id: e.pointerId };
     dragged = false;
     if (cam.mode === 'intro') skipIntro();
   };
@@ -1601,6 +1602,9 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       if (dragged && cam.mode === 'follow') {
         cam.yaw = down.yaw - dx * 0.006;
         cam.pitch = clamp(down.pitch + dy * 0.004, 0.08, 1.1);
+      } else if (dragged && cam.mode === 'drone') {
+        drone.yaw = down.yaw + dx * 0.004;
+        drone.pitch = clamp(down.pitch + dy * 0.004, -0.35, 1.5);
       }
       return;
     }
@@ -1693,6 +1697,11 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     }
   };
   const onWheel = (e: WheelEvent) => {
+    if (cam.mode === 'drone') {
+      e.preventDefault();
+      drone.pos.y = clamp(drone.pos.y * (1 + Math.sign(e.deltaY) * 0.08), DRONE_MIN, DRONE_MAX);
+      return;
+    }
     if (cam.mode !== 'follow') return;
     e.preventDefault();
     cam.dist = clamp(cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 4.5, maxDist());
@@ -1701,6 +1710,12 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     const k = e.key.toLowerCase();
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (cam.mode === 'drone' && [' ', 'q', 'e', 'pageup', 'pagedown', 'w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
+      if (on) keys.add(k);
+      else keys.delete(k);
+      if (k === ' ' || k.startsWith('arrow') || k.startsWith('page')) e.preventDefault();
+      return;
+    }
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
       if (cam.mode === 'follow' || cam.mode === 'intro') {
         if (on) keys.add(k);
@@ -1917,6 +1932,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     }, then);
   }
   function goLobby() {
+    droneOff();
     if (world === 'in') return;
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
@@ -1926,6 +1942,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   }
   /** 광장(부스 마당)으로 돌아가기 — 멀리 나갔을 때 */
   function goHome() {
+    droneOff();
     if (world === 'in') return;
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
@@ -1945,6 +1962,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   }
   /** 전주교육지원청 현관 앞으로 이동 */
   function goJJ() {
+    droneOff();
     if (world === 'in') return;
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
@@ -1965,10 +1983,78 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     });
   }
   let schWait = false;
+  /* 드론: 하늘에서 전주 시내 보기 — 카메라가 곧 드론(내 캐릭터는 이륙한 자리에 서 있음) */
+  const DRONE_MIN = 25, DRONE_MAX = 450;
+  const drone = { pos: V(), vel: V(), yaw: 0, pitch: 0.55, pad: { f: 0, s: 0, u: 0 } };
+  const FOG0 = 0.0017;
+  function setDrone(on: boolean) {
+    if (world === 'in' || fading || schWait) return;
+    if (on === (cam.mode === 'drone')) return;
+    keys.clear();
+    if (on) {
+      if (talking !== -1) endTalk(true);
+      if (cam.mode === 'intro') skipIntro();
+      hideCards();
+      P.target = null;
+      P.path = [];
+      // 내 뒤쪽 위에서 출발, 앞을 내려다봄
+      const fwd = V(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw));
+      drone.pos.copy(P.pos).addScaledVector(fwd, -30).setY(70);
+      drone.vel.set(0, 0, 0);
+      drone.yaw = Math.atan2(fwd.x, fwd.z) + Math.PI; // 시선 = (-sin yaw, -cos yaw)
+      drone.pitch = 0.62;
+      drone.pad = { f: 0, s: 0, u: 0 };
+      camera.far = 4500;
+      camera.updateProjectionMatrix();
+      camTo('drone', drone.pos, drone.pos.clone().add(droneDir()));
+      cam.mode = 'drone';
+      emit({ type: 'drone', on: true, alt: Math.round(drone.pos.y) });
+    } else {
+      // 드론 바로 아래에 내림(갈 수 없는 곳이면 가까운 빈 곳, 그래도 없으면 이륙한 자리)
+      const gx = drone.pos.x, gz = drone.pos.z;
+      let spot: THREE.Vector3 | null = null;
+      for (let r = 0; r <= 60 && !spot; r += 4)
+        for (let a = 0; a < 360; a += r ? 30 : 360) {
+          const x = gx + Math.cos((a * Math.PI) / 180) * r, z = gz + Math.sin((a * Math.PI) / 180) * r;
+          if (!blocked(x, z)) {
+            spot = V(x, 0, z);
+            break;
+          }
+        }
+      if (spot) P.pos.copy(spot);
+      P.yaw = Math.atan2(-Math.sin(drone.yaw), -Math.cos(drone.yaw));
+      cam.yaw = P.yaw + Math.PI;
+      cam.pitch = 0.36;
+      cam.dist = 14;
+      camera.far = 2400;
+      camera.updateProjectionMatrix();
+      (scene.fog as THREE.FogExp2).density = FOG0;
+      cam.from.pos.copy(cam.pos);
+      cam.from.look.copy(cam.look);
+      cam.mode = 'follow';
+      cam.t = 0;
+      placeSun();
+      emit({ type: 'drone', on: false, landed: !!spot });
+    }
+  }
+  /** 바로 가기로 옮길 때: 드론을 그냥 끔(내 캐릭터는 옮겨 갈 자리로) */
+  function droneOff() {
+    if (cam.mode !== 'drone') return;
+    keys.clear();
+    camera.far = 2400;
+    camera.updateProjectionMatrix();
+    (scene.fog as THREE.FogExp2).density = FOG0;
+    cam.mode = 'follow';
+    cam.t = 1;
+    emit({ type: 'drone', on: false });
+  }
+  const droneDir = () => V(-Math.sin(drone.yaw) * Math.cos(drone.pitch), -Math.sin(drone.pitch), -Math.cos(drone.yaw) * Math.cos(drone.pitch));
+  let droneAltSent = 0;
   /** 학교 운동장(또는 부지 안)으로 이동 — 건물을 바라봄 */
   function goSchool(i: number) {
     const s = SCH.list.find((o) => o.i === i);
     if (!s || world === 'in' || fading || schWait) return;
+    droneOff();
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
     // 학교 둘레 칸을 먼저 다 불러온 뒤 옮김(빈 땅이 잠깐 보이지 않게)
@@ -2044,6 +2130,37 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     }
     if (tick20 > 20) tick20 = 0;
 
+    // 드론 날기
+    if (cam.mode === 'drone') {
+      const fwd = V(-Math.sin(drone.yaw), 0, -Math.cos(drone.yaw));
+      const rt = V(-fwd.z, 0, fwd.x);
+      let f = drone.pad.f, sd = drone.pad.s, u = drone.pad.u;
+      if (keys.has('w') || keys.has('arrowup')) f += 1;
+      if (keys.has('s') || keys.has('arrowdown')) f -= 1;
+      if (keys.has('d') || keys.has('arrowright')) sd += 1;
+      if (keys.has('a') || keys.has('arrowleft')) sd -= 1;
+      if (keys.has(' ') || keys.has('e') || keys.has('pageup')) u += 1;
+      if (keys.has('shift') || keys.has('q') || keys.has('pagedown')) u -= 1;
+      const alt = drone.pos.y;
+      const spd = 16 + alt * 0.32;
+      tmp.copy(fwd).multiplyScalar(f * spd).addScaledVector(rt, sd * spd);
+      drone.vel.lerp(tmp, Math.min(1, dt * 2.5));
+      const nx = drone.pos.x + drone.vel.x * dt, nz = drone.pos.z + drone.vel.z * dt;
+      // 건물 속으로는 못 들어감
+      if (!SUR.solidAt(nx, -nz, alt - 2) && !SCH.solidAt(nx, -nz, alt - 2)) {
+        drone.pos.x = clamp(nx, -7200, 8000);
+        drone.pos.z = clamp(nz, -10200, 4800);
+      } else drone.vel.multiplyScalar(0.2);
+      drone.pos.y = clamp(alt + u * (9 + alt * 0.4) * dt, DRONE_MIN, DRONE_MAX);
+      if (SUR.solidAt(drone.pos.x, -drone.pos.z, drone.pos.y - 2) || SCH.solidAt(drone.pos.x, -drone.pos.z, drone.pos.y - 2)) drone.pos.y = Math.min(DRONE_MAX, drone.pos.y + 20 * dt);
+      // 높을수록 안개를 옅게(멀리까지 보이게)
+      const k = clamp((drone.pos.y - 25) / 220);
+      (scene.fog as THREE.FogExp2).density = FOG0 * (1 - k) + 0.00062 * k;
+      if (Math.abs(drone.pos.y - droneAltSent) > 4) {
+        droneAltSent = drone.pos.y;
+        emit({ type: 'drone', on: true, alt: Math.round(drone.pos.y) });
+      }
+    }
     // 플레이어 움직임
     let mx = 0, mz = 0;
     if (cam.mode === 'follow') {
@@ -2106,15 +2223,22 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     P.speed += (sp - P.speed) * Math.min(1, dt * 10);
     me.root.position.copy(P.pos);
     me.root.rotation.y = P.yaw;
-    if (high && world === 'out') placeSun();
+    if (high && world === 'out' && cam.mode !== 'drone') placeSun();
     if (world === 'out') {
-      // 바닥 판은 나를 따라옴(무늬는 세계 좌표라 티 나지 않음) — 멀리 있는 학교에서도 땅이 있게
-      ground.position.set(Math.round(P.pos.x / 100) * 100, 0, Math.round(P.pos.z / 100) * 100);
+      // 바닥 판은 나(드론이면 드론)를 따라옴(무늬는 세계 좌표라 티 나지 않음) — 멀리 있는 학교에서도 땅이 있게
+      const fx = cam.mode === 'drone' ? drone.pos.x : P.pos.x, fz = cam.mode === 'drone' ? drone.pos.z : P.pos.z;
+      ground.position.set(Math.round(fx / 100) * 100, 0, Math.round(fz / 100) * 100);
       schT -= dt;
       if (schT <= 0) {
         schT = 0.5;
-        SCH.update(P.pos.x, -P.pos.z);
+        if (cam.mode === 'drone') {
+          // 드론: 바라보는 쪽 앞을 더 넓게 불러옴
+          const r = clamp(700 + drone.pos.y * 3.2, 700, 1900);
+          const ahead = Math.min(r * 0.45, drone.pos.y * 1.5 / Math.max(0.25, Math.tan(drone.pitch)));
+          SCH.update(drone.pos.x - Math.sin(drone.yaw) * ahead, -(drone.pos.z - Math.cos(drone.yaw) * ahead), r);
+        } else SCH.update(P.pos.x, -P.pos.z);
       }
+      SCH.pump();
     }
     animChibi(me, dt, t, P.speed);
     FAME?.update(t, lastDarkK);
@@ -2288,7 +2412,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     }
     // 명예의 전당: 단 둘레에 오면
     if (world === 'out' && FAME && best === null && Math.hypot(P.pos.x - FAME.group.position.x, P.pos.z - FAME.group.position.z) < 7.4) best = 'fame';
-    if (talking !== -1 || fading) best = null;
+    if (talking !== -1 || fading || cam.mode === 'drone') best = null;
     if (best !== lastNear) {
       lastNear = best;
       near = best;
@@ -2296,7 +2420,13 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     }
 
     // 카메라
-    if (cam.mode === 'intro') {
+    if (cam.mode === 'drone') {
+      cam.t = Math.min(1, cam.t + dt / 1.4);
+      const e2 = ease(cam.t);
+      const look = drone.pos.clone().add(droneDir());
+      cam.pos.lerpVectors(cam.from.pos, drone.pos, e2);
+      cam.look.lerpVectors(cam.from.look, look, e2);
+    } else if (cam.mode === 'intro') {
       cam.t = Math.min(1, cam.t + dt / 4.2);
       if (cam.t > 0.999) skipIntro();
       const fp = followPose();
@@ -2476,6 +2606,10 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     goLobby,
     goHome,
     goJJ,
+    /** 걷기 ↔ 드론 */
+    setDrone,
+    /** 휴대폰 화면 단추: f 앞뒤, s 좌우, u 위아래(-1~1) */
+    dronePad: (p: { f?: number; s?: number; u?: number }) => Object.assign(drone.pad, p),
     /** 전주 시내 학교 목록(이름·종류) */
     schools: () => SCH.list.map((s) => ({ i: s.i, n: s.n, s: s.s, k: s.k })),
     goSchool,
@@ -2502,7 +2636,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     speak: (on: boolean) => (speaking = on),
     near: () => near,
     shot: () => cv.toDataURL('image/png'),
-    debug: { scene, renderer, get post() { return post; }, P, cam, TENTS, ENT, startTalk, showTools, applyHour, holo, cards, camera, enterLobby, exitLobby, get lobby() { return lobby; }, openBook, crowd, SUR, HQ, goTo, blocked },
+    debug: { scene, renderer, get post() { return post; }, P, cam, drone, SCH, TENTS, ENT, startTalk, showTools, applyHour, holo, cards, camera, enterLobby, exitLobby, get lobby() { return lobby; }, openBook, crowd, SUR, HQ, goTo, blocked },
     destroy() {
       cancelAnimationFrame(raf);
       crowd.clear();

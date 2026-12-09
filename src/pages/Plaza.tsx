@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Building2, ChevronDown, Search, ExternalLink, Footprints, LayoutGrid, Maximize2, Minimize2, Moon, Sun, Clock3, X, Pencil, Shuffle, Users, Check, Home, Trophy, School } from 'lucide-react';
+import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Building2, ChevronDown, Search, ExternalLink, Footprints, LayoutGrid, Maximize2, Minimize2, Moon, Sun, Clock3, X, Pencil, Shuffle, Users, Check, Home, Trophy, School, Plane, ChevronUp } from 'lucide-react';
 import { allTools, splitAuthor, type Model } from '../lib/stats';
 import schIdx from '../plaza/schools.json';
 
@@ -256,6 +256,10 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
   const [listOpen, setListOpen] = useState(false);
   const [schQ, setSchQ] = useState('');
   const [schOpen, setSchOpen] = useState(false);
+  const [drone, setDroneSt] = useState<{ on: boolean; alt: number }>({ on: false, alt: 0 });
+  const [droneMsg, setDroneMsg] = useState<string | null>(null);
+  const droneRef = useRef(false);
+  droneRef.current = drone.on;
   const offList = useMemo(() => {
     const q = schQ.replace(/\s/g, '');
     return OFFICES.filter((o) => !q || o.label.includes(q) || o.keys.some((k) => k.includes(q)));
@@ -333,7 +337,13 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
         setDetail(e.tool as Tool | null);
       }
       else if (e.type === 'clock') setClock({ text: e.text, night: e.night });
-      else if (e.type === 'world') {
+      else if (e.type === 'drone') {
+        setDroneSt((d) => ({ on: e.on, alt: e.alt ?? d.alt }));
+        if (!e.on && e.landed === false) {
+          setDroneMsg('여기는 내릴 수 없어 처음 자리로 돌아왔어요.');
+          window.setTimeout(() => setDroneMsg(null), 3200);
+        }
+      } else if (e.type === 'world') {
         setWorld(e.world);
         setHoverTool(null);
       } else if (e.type === 'hover') setHoverTool(e.tool);
@@ -503,6 +513,11 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
         return;
       }
       if (tg && (tg.tagName === 'BUTTON' || tg.tagName === 'A' || tg.tagName === 'INPUT')) return;
+      if (droneRef.current && e.key !== 'Escape') return;
+      if (droneRef.current && e.key === 'Escape') {
+        eng.current?.setDrone(false);
+        return;
+      }
       if (e.key === ' ' || e.key === 'Enter') {
         if (talk === null && near !== null) {
           e.preventDefault();
@@ -811,8 +826,95 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
         </div>
       </div>
 
+      {/* 드론: 높이·조작 안내, 휴대폰 단추 */}
+      {drone.on && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-2">
+          <div className={`rounded-full px-4 py-1.5 text-[13px] font-bold ${glass}`}>
+            드론 높이 {drone.alt}m
+            {!touch && <span className="ml-2 font-normal text-white/75">W·A·S·D 날기 · Space 오르기 · Shift 내리기 · 끌어서 둘러보기 · Esc 내리기</span>}
+          </div>
+          {touch && (
+            <div className="pointer-events-auto flex items-end gap-6">
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    ['', null], ['앞', { f: 1 }], ['', null],
+                    ['왼', { s: -1 }], ['', null], ['오른', { s: 1 }],
+                    ['', null], ['뒤', { f: -1 }], ['', null],
+                  ] as const
+                ).map(([t, p], i) =>
+                  p ? (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`드론 ${t}으로`}
+                      onPointerDown={() => eng.current?.dronePad(p)}
+                      onPointerUp={() => eng.current?.dronePad('f' in p ? { f: 0 } : { s: 0 })}
+                      onPointerLeave={() => eng.current?.dronePad('f' in p ? { f: 0 } : { s: 0 })}
+                      className={`h-11 w-11 rounded-xl text-[13px] font-bold ${glass}`}
+                    >
+                      {t}
+                    </button>
+                  ) : (
+                    <span key={i} />
+                  ),
+                )}
+              </div>
+              <div className="flex flex-col gap-1">
+                {(
+                  [
+                    [1, <ChevronUp key="u" className="mx-auto h-5 w-5" aria-hidden="true" />, '드론 오르기'],
+                    [-1, <ChevronDown key="d" className="mx-auto h-5 w-5" aria-hidden="true" />, '드론 내리기'],
+                  ] as const
+                ).map(([u, icon, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-label={label}
+                    onPointerDown={() => eng.current?.dronePad({ u })}
+                    onPointerUp={() => eng.current?.dronePad({ u: 0 })}
+                    onPointerLeave={() => eng.current?.dronePad({ u: 0 })}
+                    className={`h-12 w-12 rounded-xl ${glass}`}
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {droneMsg && (
+        <div role="status" className={`absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full px-4 py-2 text-[13px] font-bold ${glass}`}>
+          {droneMsg}
+        </div>
+      )}
+
       {/* 오른쪽 위: 낮·밤, 전체 화면, 목록 화면 */}
       <div className="absolute right-3 top-3 sm:right-4 sm:top-4 z-10 flex flex-col items-end gap-2">
+        <div role="radiogroup" aria-label="보는 방식" className={`flex rounded-full p-1 ${glass}`}>
+          {(
+            [
+              [false, <Footprints key="w" className="w-4 h-4" aria-hidden="true" />, '걷기'],
+              [true, <Plane key="d" className="w-4 h-4" aria-hidden="true" />, '드론'],
+            ] as const
+          ).map(([on, icon, label]) => (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={drone.on === on}
+              disabled={world === 'in'}
+              onClick={() => eng.current?.setDrone(on)}
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-bold transition disabled:opacity-40 ${
+                drone.on === on ? 'bg-white text-[#0d1830]' : 'text-white/80 hover:text-white'
+              }`}
+            >
+              {icon}
+              {label}
+            </button>
+          ))}
+        </div>
         <div role="radiogroup" aria-label="낮과 밤" className={`flex rounded-full p-1 ${glass}`}>
           {(
             [
