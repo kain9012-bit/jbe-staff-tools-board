@@ -12,7 +12,7 @@ import { findPath } from './path';
 import { makeFame, ledTopTex, type FameData } from './fame';
 import { bubble, disposeSprite, lookOpt, makeCrowd, nameTag, playEmote, textSprite, type Emote, type Look } from './crowd';
 import { makeLobby, type Lobby } from './lobby';
-import { makeJJ } from './jj';
+import { makeJJ, JJ_OFF } from './jj';
 import { makeSchools } from './schools';
 import { makeSky, makeEnv, makePost, grassMaterial, paverTex, flagTex, plantTrees, worldGrain, TREE_T } from './look';
 
@@ -38,7 +38,7 @@ export type Ev =
   | { type: 'chief'; quote: string }
   | { type: 'talk'; tent: number | 'desk' | null }
   | { type: 'world'; world: 'out' | 'in' }
-  | { type: 'drone'; on: boolean; alt?: number; landed?: boolean }
+  | { type: 'drone'; on: boolean; alt?: number; landed?: boolean; to?: string }
   | { type: 'focus'; rect: { x: number; y: number; w: number; h: number } | null; kind?: 'card' | 'book'; from?: { x: number; y: number; w: number; h: number } }
   | { type: 'page'; page: number; pages: number; cards: PlazaTool[] }
   | { type: 'hover'; tool: PlazaTool | null }
@@ -1808,6 +1808,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     emit({ type: 'select', tool: cards[n].tool, slot: n });
   }
   function walkToTent(i: number) {
+    droneOff();
     if (world === 'in') {
       exitLobby(() => walkToTent(i));
       return;
@@ -1942,7 +1943,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   }
   /** 광장(부스 마당)으로 돌아가기 — 멀리 나갔을 때 */
   function goHome() {
-    droneOff();
+    if (cam.mode === 'drone') return droneFlyTo(0, 0, '전북특별자치도교육청');
     if (world === 'in') return;
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
@@ -1962,7 +1963,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   }
   /** 전주교육지원청 현관 앞으로 이동 */
   function goJJ() {
-    droneOff();
+    if (cam.mode === 'drone') return droneFlyTo(JJ_OFF[0], JJ_OFF[1], '전주교육지원청');
     if (world === 'in') return;
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
@@ -1985,7 +1986,29 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   let schWait = false;
   /* 드론: 하늘에서 전주 시내 보기 — 카메라가 곧 드론(내 캐릭터는 이륙한 자리에 서 있음) */
   const DRONE_MIN = 25, DRONE_MAX = 450;
-  const drone = { pos: V(), vel: V(), yaw: 0, pitch: 0.55, pad: { f: 0, s: 0, u: 0 } };
+  const drone = {
+    pos: V(), vel: V(), yaw: 0, pitch: 0.55, pad: { f: 0, s: 0, u: 0 },
+    /** 바로 가기 비행: 곡선으로 올라갔다가 목적지 앞 하늘에서 멈춤 */
+    fly: null as null | { a: THREE.Vector3; b: THREE.Vector3; yaw0: number; yaw1: number; p0: number; p1: number; peak: number; t: number; dur: number; name: string },
+  };
+  /** 드론으로 (x, y)(도교육청 원점, 북쪽 +) 앞 하늘까지 날아감 */
+  function droneFlyTo(x: number, y: number, name: string) {
+    const tx = x, tz = -y;
+    const dx = tx - drone.pos.x, dz = tz - drone.pos.z, d = Math.hypot(dx, dz) || 1;
+    // 지금 있는 쪽에서 다가가 목적지 앞 160m, 높이 120m에서 내려다봄
+    const ux = dx / d, uz = dz / d;
+    const back = Math.min(160, d * 0.8);
+    const b = V(tx - ux * back, 120, tz - uz * back);
+    const yaw1 = Math.atan2(-ux, -uz);
+    const dist = Math.hypot(b.x - drone.pos.x, b.z - drone.pos.z);
+    drone.fly = {
+      a: drone.pos.clone(), b, yaw0: drone.yaw, yaw1, p0: drone.pitch, p1: Math.atan2(120, back),
+      peak: Math.max(0, 140 + Math.min(dist * 0.05, 220) - Math.max(drone.pos.y, 120)),
+      t: 0, dur: clamp(3 + dist / 900, 3, 11), name,
+    };
+    drone.vel.set(0, 0, 0);
+    emit({ type: 'drone', on: true, alt: Math.round(drone.pos.y), to: name });
+  }
   const FOG0 = 0.0017;
   function setDrone(on: boolean) {
     if (world === 'in' || fading || schWait) return;
@@ -2029,6 +2052,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       camera.far = 2400;
       camera.updateProjectionMatrix();
       (scene.fog as THREE.FogExp2).density = FOG0;
+      drone.fly = null;
       cam.from.pos.copy(cam.pos);
       cam.from.look.copy(cam.look);
       cam.mode = 'follow';
@@ -2044,8 +2068,11 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     camera.far = 2400;
     camera.updateProjectionMatrix();
     (scene.fog as THREE.FogExp2).density = FOG0;
+    drone.fly = null;
+    cam.from.pos.copy(cam.pos);
+    cam.from.look.copy(cam.look);
     cam.mode = 'follow';
-    cam.t = 1;
+    cam.t = 0;
     emit({ type: 'drone', on: false });
   }
   const droneDir = () => V(-Math.sin(drone.yaw) * Math.cos(drone.pitch), -Math.sin(drone.pitch), -Math.cos(drone.yaw) * Math.cos(drone.pitch));
@@ -2054,7 +2081,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   function goSchool(i: number) {
     const s = SCH.list.find((o) => o.i === i);
     if (!s || world === 'in' || fading || schWait) return;
-    droneOff();
+    if (cam.mode === 'drone') return droneFlyTo(s.x, s.y, s.n);
     if (talking !== -1) endTalk(true);
     if (cam.mode === 'intro') skipIntro();
     // 학교 둘레 칸을 먼저 다 불러온 뒤 옮김(빈 땅이 잠깐 보이지 않게)
@@ -2141,17 +2168,41 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       if (keys.has('a') || keys.has('arrowleft')) sd -= 1;
       if (keys.has(' ') || keys.has('e') || keys.has('pageup')) u += 1;
       if (keys.has('shift') || keys.has('q') || keys.has('pagedown')) u -= 1;
+      if (drone.fly && (f || sd || u)) {
+        drone.fly = null; // 내가 조종하면 비행 멈춤
+        emit({ type: 'drone', on: true, alt: Math.round(drone.pos.y), to: '' });
+      }
+      if (drone.fly) {
+        const F = drone.fly;
+        F.t = Math.min(1, F.t + dt / F.dur);
+        const e = ease(F.t);
+        drone.pos.lerpVectors(F.a, F.b, e);
+        drone.pos.y += F.peak * Math.sin(Math.PI * e);
+        let dyaw = F.yaw1 - F.yaw0;
+        dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+        const ey = ease(Math.min(1, F.t * 2.2)); // 먼저 그쪽으로 돌아섬
+        drone.yaw = F.yaw0 + dyaw * ey;
+        // 날아가는 동안은 앞을 보고(조금 내려다봄), 마지막 40%에 목적지를 내려다봄
+        const cruise = 0.3;
+        drone.pitch = F.t < 0.6 ? F.p0 + (cruise - F.p0) * ease(Math.min(1, F.t / 0.25)) : cruise + (F.p1 - cruise) * ease((F.t - 0.6) / 0.4);
+        if (F.t >= 1) {
+          drone.fly = null;
+          emit({ type: 'drone', on: true, alt: Math.round(drone.pos.y), to: '' });
+        }
+      }
       const alt = drone.pos.y;
       const spd = 16 + alt * 0.32;
-      tmp.copy(fwd).multiplyScalar(f * spd).addScaledVector(rt, sd * spd);
-      drone.vel.lerp(tmp, Math.min(1, dt * 2.5));
-      const nx = drone.pos.x + drone.vel.x * dt, nz = drone.pos.z + drone.vel.z * dt;
-      // 건물 속으로는 못 들어감
-      if (!SUR.solidAt(nx, -nz, alt - 2) && !SCH.solidAt(nx, -nz, alt - 2)) {
-        drone.pos.x = clamp(nx, -7200, 8000);
-        drone.pos.z = clamp(nz, -10200, 4800);
-      } else drone.vel.multiplyScalar(0.2);
-      drone.pos.y = clamp(alt + u * (9 + alt * 0.4) * dt, DRONE_MIN, DRONE_MAX);
+      if (!drone.fly) {
+        tmp.copy(fwd).multiplyScalar(f * spd).addScaledVector(rt, sd * spd);
+        drone.vel.lerp(tmp, Math.min(1, dt * 2.5));
+        const nx = drone.pos.x + drone.vel.x * dt, nz = drone.pos.z + drone.vel.z * dt;
+        // 건물 속으로는 못 들어감
+        if (!SUR.solidAt(nx, -nz, alt - 2) && !SCH.solidAt(nx, -nz, alt - 2)) {
+          drone.pos.x = clamp(nx, -7200, 8000);
+          drone.pos.z = clamp(nz, -10200, 4800);
+        } else drone.vel.multiplyScalar(0.2);
+        drone.pos.y = clamp(alt + u * (9 + alt * 0.4) * dt, DRONE_MIN, DRONE_MAX);
+      }
       if (SUR.solidAt(drone.pos.x, -drone.pos.z, drone.pos.y - 2) || SCH.solidAt(drone.pos.x, -drone.pos.z, drone.pos.y - 2)) drone.pos.y = Math.min(DRONE_MAX, drone.pos.y + 20 * dt);
       // 높을수록 안개를 옅게(멀리까지 보이게)
       const k = clamp((drone.pos.y - 25) / 220);

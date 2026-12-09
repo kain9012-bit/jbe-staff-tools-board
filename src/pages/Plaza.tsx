@@ -256,7 +256,7 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
   const [listOpen, setListOpen] = useState(false);
   const [schQ, setSchQ] = useState('');
   const [schOpen, setSchOpen] = useState(false);
-  const [drone, setDroneSt] = useState<{ on: boolean; alt: number }>({ on: false, alt: 0 });
+  const [drone, setDroneSt] = useState<{ on: boolean; alt: number; to: string }>({ on: false, alt: 0, to: '' });
   const [droneMsg, setDroneMsg] = useState<string | null>(null);
   const droneRef = useRef(false);
   droneRef.current = drone.on;
@@ -338,7 +338,7 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
       }
       else if (e.type === 'clock') setClock({ text: e.text, night: e.night });
       else if (e.type === 'drone') {
-        setDroneSt((d) => ({ on: e.on, alt: e.alt ?? d.alt }));
+        setDroneSt((d) => ({ on: e.on, alt: e.alt ?? d.alt, to: !e.on ? '' : e.to ?? d.to }));
         if (!e.on && e.landed === false) {
           setDroneMsg('여기는 내릴 수 없어 처음 자리로 돌아왔어요.');
           window.setTimeout(() => setDroneMsg(null), 3200);
@@ -830,8 +830,9 @@ export const Plaza: React.FC<{ m: Model }> = ({ m }) => {
       {drone.on && (
         <div className="pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-2">
           <div className={`rounded-full px-4 py-1.5 text-[13px] font-bold ${glass}`}>
-            드론 높이 {drone.alt}m
-            {!touch && <span className="ml-2 font-normal text-white/75">W·A·S·D 날기 · Space 오르기 · Shift 내리기 · 끌어서 둘러보기 · Esc 내리기</span>}
+            {drone.to ? `${drone.to} 쪽으로 날아가는 중` : `드론 높이 ${drone.alt}m`}
+            {!touch && !drone.to && <span className="ml-2 font-normal text-white/75">W·A·S·D 날기 · Space 오르기 · Shift 내리기 · 끌어서 둘러보기 · Esc 내리기</span>}
+            {!touch && drone.to && <span className="ml-2 font-normal text-white/75">방향키를 누르면 멈춤</span>}
           </div>
           {touch && (
             <div className="pointer-events-auto flex items-end gap-6">
