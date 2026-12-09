@@ -1989,7 +1989,7 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
   const drone = {
     pos: V(), vel: V(), yaw: 0, pitch: 0.55, pad: { f: 0, s: 0, u: 0 },
     /** 바로 가기 비행: 곡선으로 올라갔다가 목적지 앞 하늘에서 멈춤 */
-    fly: null as null | { a: THREE.Vector3; b: THREE.Vector3; yaw0: number; yaw1: number; p0: number; p1: number; peak: number; t: number; dur: number; name: string },
+    fly: null as null | { a: THREE.Vector3; b: THREE.Vector3; c: THREE.Vector3; yaw0: number; yaw1: number; p0: number; p1: number; peak: number; t: number; dur: number; name: string; short: boolean },
   };
   /** 드론으로 (x, y)(도교육청 원점, 북쪽 +) 앞 하늘까지 날아감 */
   function droneFlyTo(x: number, y: number, name: string, pose?: number[]) {
@@ -2002,8 +2002,11 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
     const b = pose ? V(pose[0], pose[2], -pose[1]) : V(tx - ux * back, 120, tz - uz * back);
     const yaw1 = pose ? pose[3] : Math.atan2(-ux, -uz);
     const dist = Math.hypot(b.x - drone.pos.x, b.z - drone.pos.z);
+    // 곡선 길: 끝에서 도착 시선 방향으로 들어오게(조종점 = 도착점 뒤쪽) — 시선이 늘 나아가는 쪽을 봄
+    const k = clamp(dist * 0.45, 25, 700);
+    const c = V(b.x + Math.sin(yaw1) * k, 0, b.z + Math.cos(yaw1) * k);
     drone.fly = {
-      a: drone.pos.clone(), b, yaw0: drone.yaw, yaw1, p0: drone.pitch, p1: pose ? pose[4] : Math.atan2(120, back),
+      a: drone.pos.clone(), b, c, short: dist < 40, yaw0: drone.yaw, yaw1, p0: drone.pitch, p1: pose ? pose[4] : Math.atan2(120, back),
       peak: Math.max(0, 140 + Math.min(dist * 0.05, 220) - Math.max(drone.pos.y, 120)),
       t: 0, dur: clamp(3 + dist / 900, 3, 11), name,
     };
@@ -2177,16 +2180,27 @@ export function createPlaza(host: HTMLElement, tents: PlazaTent[], emit: (e: Ev)
       if (drone.fly) {
         const F = drone.fly;
         F.t = Math.min(1, F.t + dt / F.dur);
-        const e = ease(F.t);
-        drone.pos.lerpVectors(F.a, F.b, e);
-        drone.pos.y += F.peak * Math.sin(Math.PI * e);
-        let dyaw = F.yaw1 - F.yaw0;
-        dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
-        const ey = ease(Math.min(1, F.t * 2.2)); // 먼저 그쪽으로 돌아섬
-        drone.yaw = F.yaw0 + dyaw * ey;
-        // 날아가는 동안은 앞을 보고(조금 내려다봄), 마지막 40%에 목적지를 내려다봄
-        const cruise = 0.3;
-        drone.pitch = F.t < 0.6 ? F.p0 + (cruise - F.p0) * ease(Math.min(1, F.t / 0.25)) : cruise + (F.p1 - cruise) * ease((F.t - 0.6) / 0.4);
+        const e = ease(F.t), u1 = 1 - e;
+        // 가로: 2차 베지어(a → c → b), 세로: 올라갔다 내려옴
+        drone.pos.x = u1 * u1 * F.a.x + 2 * u1 * e * F.c.x + e * e * F.b.x;
+        drone.pos.z = u1 * u1 * F.a.z + 2 * u1 * e * F.c.z + e * e * F.b.z;
+        drone.pos.y = F.a.y + (F.b.y - F.a.y) * e + F.peak * Math.sin(Math.PI * e);
+        const lerpA = (a0: number, a1: number, k: number) => {
+          let d = a1 - a0;
+          d = Math.atan2(Math.sin(d), Math.cos(d));
+          return a0 + d * k;
+        };
+        if (F.short) drone.yaw = lerpA(F.yaw0, F.yaw1, e);
+        else {
+          // 시선 = 나아가는 쪽(곡선의 접선). 처음 12%는 그쪽으로 돌아섬
+          const tx = 2 * u1 * (F.c.x - F.a.x) + 2 * e * (F.b.x - F.c.x), tz = 2 * u1 * (F.c.z - F.a.z) + 2 * e * (F.b.z - F.c.z);
+          const head = Math.hypot(tx, tz) > 1e-3 ? Math.atan2(-tx, -tz) : F.yaw1;
+          drone.yaw = lerpA(F.yaw0, head, ease(Math.min(1, F.t / 0.12)));
+          if (F.t > 0.9) drone.yaw = lerpA(drone.yaw, F.yaw1, ease((F.t - 0.9) / 0.1));
+        }
+        // 날아가는 동안은 앞을 조금 내려다보고, 마지막 30%에 목적지를 내려다봄
+        const cruise = 0.22;
+        drone.pitch = F.t < 0.7 ? F.p0 + (cruise - F.p0) * ease(Math.min(1, F.t / 0.15)) : cruise + (F.p1 - cruise) * ease((F.t - 0.7) / 0.3);
         if (F.t >= 1) {
           drone.fly = null;
           emit({ type: 'drone', on: true, alt: Math.round(drone.pos.y), to: '' });

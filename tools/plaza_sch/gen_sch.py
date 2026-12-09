@@ -226,7 +226,60 @@ def flatten(pts): return [v for q in pts for v in (round(q[0], 2), round(q[1], 2
 tiles = collections.defaultdict(lambda: {'b': [], 'r': [], 'a': [], 't': [], 'lines': [], 'fence': [], 'signs': []})
 def tkey(x, y): return f'{int(math.floor(x / TILE))}_{int(math.floor(y / TILE))}'
 
+# ── 정문 찾기 ──
+#  1) 도로명주소의 도로(주된 출입구가 접한 길): 교육행정자료 학교 주소 → VWorld 주소 좌표(addr_match.json)
+#     부지 경계 중 그 길(OSM 이름)에 맞닿은 구간에서, VWorld 진출입시설(g)이 그 구간에 있으면 g, 없으면 주소 좌표에 가까운 곳
+#  2) 길을 못 찾으면 VWorld 진출입시설 g(부지 경계 20m 안일 때)
+#  3) 그래도 없으면 본관 정면에서 바깥으로 나가 부지 경계와 만나는 곳(아래에서)
+import re
+nodes_all, ways_all, _r = pickle.load(open('osm_all.pkl', 'rb'))
+ROADS = {}
+for w, (nd, t) in ways_all.items():
+    if 'highway' in t and t.get('name'): ROADS.setdefault(t['name'], []).append(w)
+ADDR = json.load(open('addr_match.json'))
+gate_src = collections.Counter()
+def find_gate(i, site):
+    sc = S[i]
+    ring = site.exterior
+    g = P(*sc['g']) if sc.get('g') else None
+    gq = None
+    if g is not None:
+        q = ring.interpolate(ring.project(Point(g)))
+        if math.dist((q.x, q.y), g) < 20: gq = (q.x, q.y)
+    a = ADDR.get(str(i))
+    if a:
+        mt = re.match(r'\S+구\s+(\S+?)\s+[\d-]+', a[1])
+        road = mt.group(1) if mt else None
+        A = P(a[2][1], a[2][2])
+        ls = []
+        for w in ROADS.get(road, []):
+            pts = [P(*nodes_all[n][:2]) for n in ways_all[w][0] if n in nodes_all]
+            if len(pts) >= 2:
+                l = LineString(pts)
+                if l.distance(site) < 80: ls.append(l)
+        if ls:
+            rl = unary_union(ls)
+            dmin = ring.distance(rl)
+            # 그 길에 맞닿은 경계 점들(2m 간격)
+            front = []
+            Lr = ring.length; k = 0.0
+            while k < Lr:
+                p = ring.interpolate(k); k += 2
+                if p.distance(rl) <= dmin + 10: front.append((p.x, p.y))
+            if front:
+                if gq and Point(gq).distance(rl) <= dmin + 12:
+                    gate_src['도로명+진출입'] += 1; return gq
+                # 주소 좌표를 길에 비춘 자리에 가장 가까운 경계 점
+                pa = rl.interpolate(rl.project(Point(A))) if rl.geom_type == 'LineString' else min((l.interpolate(l.project(Point(A))) for l in ls), key=lambda p: p.distance(Point(A)))
+                gate_src['도로명'] += 1
+                return min(front, key=lambda p: math.dist(p, (pa.x, pa.y)))
+    if gq:
+        gate_src['진출입'] += 1; return gq
+    gate_src['정면 어림'] += 1
+    return None
+
 school_bidx = set()
+sign_zones = []
 index = []
 nosign = []
 sur = json.load(open(SUR))
@@ -333,10 +386,7 @@ for ids, site in SITES:
     gates_here = []
     for i in ids:
         sc = S[i]
-        G = P(*sc['g']) if sc.get('g') else None
-        if G is not None:
-            q = site.exterior.interpolate(site.exterior.project(Point(G)))
-            if math.dist((q.x, q.y), G) < 60: G = (q.x, q.y)
+        G = find_gate(i, site)
         fn_ = sc.get('f', {}).get('n') if sc.get('f') else None
         best = None
         cands = sorted(rend, key=lambda r: -Polygon(list(zip(r[5][0::2], r[5][1::2]))).area / (1 + math.dist(cen(r[5]), C[i]) / 60))[:3]
@@ -373,12 +423,18 @@ for ids, site in SITES:
             hit = ray.intersection(site.exterior)
             pts_ = [hit] if hit.geom_type == 'Point' else list(getattr(hit, 'geoms', []))
             G = min(((p.x, p.y) for p in pts_), key=lambda p: math.dist(p, (mx, my)), default=(mx + nx * 30, my + ny * 30))
-        # 걷기: 정문 안쪽 4m(막히면 더 안쪽)에서 본관 정면을 봄
+        # 걷기: 정문 바로 안쪽(막히면 옆으로, 그래도 막히면 정문 바로 바깥)에서 본관 정면을 봄
         ux, uy = mx - G[0], my - G[1]; d = math.hypot(ux, uy) or 1; ux /= d; uy /= d
+        # 정문 자리의 부지 경계 방향(옆으로 비킬 때)
+        pr = site.exterior.project(Point(G)); qa = site.exterior.interpolate(pr - 2); qb = site.exterior.interpolate(pr + 2)
+        tx_, ty_ = qb.x - qa.x, qb.y - qa.y; tl = math.hypot(tx_, ty_) or 1; tx_ /= tl; ty_ /= tl
+        inn = site.buffer(-0.5)
         wx, wy = G[0] + ux * 4, G[1] + uy * 4
-        for step in (4, 7, 10, 14, 19, 25):
-            qx, qy = G[0] + ux * step, G[1] + uy * step
-            if all(Bpoly[k].distance(Point(qx, qy)) > 2.5 for k in ks if Bpoly[k] is not None):
+        cand = [(4, 0), (3, 3), (3, -3), (3, 6), (3, -6), (6, 0), (-3, 0), (-3, 4), (-3, -4), (9, 0)]
+        for fwd, side in cand:
+            qx, qy = G[0] + ux * fwd + tx_ * side, G[1] + uy * fwd + ty_ * side
+            if fwd > 0 and not inn.contains(Point(qx, qy)): continue
+            if all(Bpoly[k].distance(Point(qx, qy)) > 2.2 for k in blds_near(qx - 10, qy - 10, qx + 10, qy + 10) if Bpoly[k] is not None):
                 wx, wy = qx, qy; break
         wyaw = math.atan2(mx - wx, -(my - wy))
         # 드론: 정문 쪽 하늘에서 정면(간판)을 내려다봄 — 정면 바깥 방향과 정문 방향 사이, 간판이 가려지지 않게 정면 쪽으로 기울임
@@ -408,7 +464,26 @@ for ids, site in SITES:
             off = 0.18
             p0 = [round(mx - dx_ * sw / 2 + nx * off, 2), round(my - dy_ * sw / 2 + ny * off, 2)]
             p1 = [round(mx + dx_ * sw / 2 + nx * off, 2), round(my + dy_ * sw / 2 + ny * off, 2)]
-            z1 = h - 0.15
+            # 높이: 교실 쪽 차양(층마다 3.05m 위 0.16m 두께, 0.6m 내밈)과 겹치지 않는 가장 높은 띠 가운데
+            fl_ = max(1, round((h - 0.2) / 3.8))
+            led = [f * 3.8 + 3.05 for f in range(fl_) if f * 3.8 + 3.05 + 0.16 <= h - 0.3]
+            bands = []
+            lo = 0.6
+            for zb in led:
+                bands.append((lo, zb)); lo = zb + 0.16
+            bands.append((lo, h - 0.15))
+            band = None
+            for b0, b1 in sorted(bands, key=lambda q: -q[1]):
+                if b1 - b0 >= min(sh, 2.0) + 0.3: band = (b0, b1); break
+            if band is None: band = max(bands, key=lambda q: q[1] - q[0])
+            sh2 = min(sh, band[1] - band[0] - 0.3)
+            if sh2 < sh:
+                sw = 0.7 * n * sh2 + 0.3
+                p0 = [round(mx - dx_ * sw / 2 + nx * off, 2), round(my - dy_ * sw / 2 + ny * off, 2)]
+                p1 = [round(mx + dx_ * sw / 2 + nx * off, 2), round(my + dy_ * sw / 2 + ny * off, 2)]
+                sh = sh2
+            z1 = (band[0] + band[1]) / 2 + sh / 2
+            sign_zones.append((mx, my, nx, ny, dx_, dy_, sw / 2 + 6))
             tiles[tk].setdefault('signs', []).append({'p0': p0, 'p1': p1, 'z0': round(z1 - sh, 2), 'z1': round(z1, 2), 'n': [round(nx, 3), round(ny, 3)],
                                                       't': sc['n'], 'bg': '', 'fg': '#123a7a', 'stroke': '#ffffff', 'font': 900})
         else:
@@ -445,7 +520,7 @@ for k, b in enumerate(B):
     if min(math.dist((cx, cy), c) for c in C) > R: continue
     r = rec_of(b, Bpoly[k])
     if r: tiles[tkey(cx, cy)]['b'].append(r); nb += 1
-print('no sign', nosign)
+print('no sign', nosign, 'gate source', dict(gate_src))
 print('neighbour buildings', nb, 'school buildings', len(school_bidx), 'retag', n_retag)
 
 # ── 도로 ──
@@ -550,6 +625,27 @@ for k, pp in parks:
         if not pp.contains(Point(x, y)) or near_bld(x, y, 3): continue
         tiles[tkey(x, y)]['t'] += [round(x, 1), round(y, 1)]; nt += 1; n -= 1
 print('trees', nt)
+
+# ── 간판 앞 35m 안 나무는 뺌(간판을 가리지 않게) ──
+def blocks_sign(x, y):
+    for mx, my, nx, ny, dx_, dy_, hw in sign_zones:
+        px, py = x - mx, y - my
+        f = px * nx + py * ny
+        if 0 < f < 35 and abs(px * dx_ + py * dy_) < hw: return True
+    return False
+nt0 = 0
+for d in tiles.values():
+    t = d['t']; keep = []
+    for k in range(0, len(t), 2):
+        if blocks_sign(t[k], t[k + 1]): nt0 += 1; continue
+        keep += [t[k], t[k + 1]]
+    d['t'] = keep
+t = sur['t']; keep = []
+for k in range(0, len(t), 2):
+    if blocks_sign(t[k], t[k + 1]): nt0 += 1; continue
+    keep += [t[k], t[k + 1]]
+sur['t'] = keep
+print('trees removed in front of signs', nt0)
 
 # ── 쓰기 ──
 os.makedirs(OUT_TILES, exist_ok=True)
